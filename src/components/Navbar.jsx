@@ -32,8 +32,9 @@ const Navbar = () => {
   const WorkspaceIcon = roleMeta.Icon;
 
   const handleLogout = () => {
+    const wasSuperAdmin = user?.role === 'superadmin';
     logout();
-    navigate('/');
+    navigate(wasSuperAdmin ? '/superadmin' : '/');
   };
 
   const handleHome = () => {

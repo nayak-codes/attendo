@@ -289,6 +289,9 @@ export const AuthProvider = ({ children }) => {
 
         if (actualRole !== role) {
           setAuthLoading(false);
+          if (actualRole === 'student' || actualRole === 'teacher') {
+            return { success: false, error: 'Student and Faculty accounts sign in via the Knapsack Mobile App.' };
+          }
           return { success: false, error: 'Account exists under a different role.' };
         }
 

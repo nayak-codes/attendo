@@ -8,6 +8,7 @@ import TeacherDashboard from './pages/TeacherDashboard';
 import AttendancePage from './pages/AttendancePage';
 import StudentDashboard from './pages/StudentDashboard';
 import SuperAdminDashboard from './pages/SuperAdminDashboard';
+import SuperAdminLogin from './pages/SuperAdminLogin';
 import CollegeAdminDashboard from './pages/CollegeAdminDashboard';
 import CoordinatorDashboard from './pages/CoordinatorDashboard';
 
@@ -31,7 +32,7 @@ class AppErrorBoundary extends React.Component {
   handleResetAndReload = () => {
     try {
       localStorage.removeItem('smart_attendance_user');
-    } catch (_) {}
+    } catch (_) { }
     window.location.href = '/';
   };
 
@@ -137,11 +138,11 @@ const AppRoutes = () => {
         <Route
           path="/superadmin"
           element={
-            <ProtectedRoute allowedRole="superadmin">
-              <SuperAdminDashboard />
-            </ProtectedRoute>
+            user?.role === 'superadmin' ? <SuperAdminDashboard /> : <SuperAdminLogin />
           }
         />
+        <Route path="/platform-admin" element={<Navigate to="/superadmin" replace />} />
+        <Route path="/superadmin-login" element={<Navigate to="/superadmin" replace />} />
         <Route
           path="/admin"
           element={
