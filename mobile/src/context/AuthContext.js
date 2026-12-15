@@ -1,5 +1,27 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { db, collection, doc, addDoc, deleteDoc, getDocs, query, where, onSnapshot } from '../firebase/firebaseConfig';
+import { db, collection, doc, addDoc, deleteDoc, getDocs, query, where, onSnapshot, writeBatch } from '../firebase/firebaseConfig';
+
+const TENANT_COLLECTIONS = [
+  'users',
+  'students',
+  'sections',
+  'timetables',
+  'collegeConfig',
+  'sessions',
+  'attendance',
+  'attendanceSessions',
+  'notifications',
+];
+
+const normalizeCollegeRecord = (raw) => {
+  const code = (raw.code || '').trim().toUpperCase();
+  return {
+    ...raw,
+    code,
+    name: (raw.name || '').trim(),
+    city: (raw.city || '').trim(),
+  };
+};
 import { loginUser } from '../firebase/authService';
 import { getUserSession, saveUserSession, clearUserSession } from '../utils/storage';
 
@@ -30,7 +52,8 @@ export const AuthProvider = ({ children }) => {
         const fetched = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
         const map = new Map();
         fetched.forEach(f => {
-          if (f.code) map.set(f.code.toUpperCase(), f);
+          const normalized = normalizeCollegeRecord(f);
+          if (normalized.code) map.set(normalized.code, normalized);
         });
         setColleges(Array.from(map.values()));
       }, err => {
@@ -44,12 +67,22 @@ export const AuthProvider = ({ children }) => {
 
   const addCollege = async (collegeData) => {
     const { adminId, adminPassword, ...colInfo } = collegeData;
-    const finalAdminId = adminId || `${colInfo.code}-ADMIN`;
-    const finalAdminPass = adminPassword || '';
+    const cleanCode = (colInfo.code || '').trim().toUpperCase();
+    const cleanName = (colInfo.name || '').trim();
+    const cleanCity = (colInfo.city || '').trim();
+    const finalAdminId = (adminId || `${cleanCode}-ADMIN`).trim();
+    const finalAdminPass = (adminPassword || '').trim();
+    const normalizedColInfo = {
+      ...colInfo,
+      code: cleanCode,
+      name: cleanName,
+      city: cleanCity,
+      serverUrl: `${cleanCode.toLowerCase()}.smartattendance.edu`,
+    };
 
     try {
       const docRef = await addDoc(collection(db, 'colleges'), {
-        ...colInfo,
+        ...normalizedColInfo,
         adminId: finalAdminId,
         adminPassword: finalAdminPass,
         status: 'Active',
@@ -60,17 +93,18 @@ export const AuthProvider = ({ children }) => {
       await addDoc(collection(db, 'users'), {
         collegeId: finalAdminId,
         password: finalAdminPass,
-        name: `${colInfo.name} Admin`,
+        name: `${cleanName} Admin`,
         role: 'admin',
-        collegeCode: colInfo.code,
+        collegeCode: cleanCode,
         createdAt: new Date().toISOString()
       });
 
-      const newCol = { id: docRef.id, ...colInfo, adminId: finalAdminId, adminPassword: finalAdminPass, status: 'Active' };
+      const newCol = { id: docRef.id, ...normalizedColInfo, adminId: finalAdminId, adminPassword: finalAdminPass, status: 'Active' };
       setColleges(prev => {
         const map = new Map();
         [...prev, newCol].forEach(c => {
-          if (c.code) map.set(c.code.toUpperCase(), c);
+          const codeKey = (c.code || '').trim().toUpperCase();
+          if (codeKey) map.set(codeKey, { ...c, code: codeKey });
         });
         return Array.from(map.values());
       });
@@ -82,20 +116,33 @@ export const AuthProvider = ({ children }) => {
 
   const deleteCollege = async (collegeId, collegeCode) => {
     try {
+      const targetCode = (collegeCode || '').trim().toUpperCase();
       if (collegeId && !String(collegeId).startsWith('col_')) {
         await deleteDoc(doc(db, 'colleges', collegeId));
       }
-      if (collegeCode) {
-        const snap = await getDocs(
-          query(collection(db, 'colleges'), where('code', '==', collegeCode.toUpperCase()))
-        );
-        await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, 'colleges', d.id))));
+      if (targetCode) {
+        const colSnap = await getDocs(collection(db, 'colleges'));
+        const colRefs = colSnap.docs
+          .filter((d) => (d.data().code || '').trim().toUpperCase() === targetCode)
+          .map((d) => d.ref);
+        for (let i = 0; i < colRefs.length; i += 400) {
+          const batch = writeBatch(db);
+          colRefs.slice(i, i + 400).forEach((ref) => batch.delete(ref));
+          await batch.commit();
+        }
+        for (const colName of TENANT_COLLECTIONS) {
+          const snap = await getDocs(query(collection(db, colName), where('collegeCode', '==', targetCode)));
+          for (let i = 0; i < snap.docs.length; i += 400) {
+            const batch = writeBatch(db);
+            snap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+            await batch.commit();
+          }
+        }
       }
       setColleges((prev) =>
         prev.filter((c) => {
           const sameId = collegeId && c.id === collegeId;
-          const sameCode =
-            collegeCode && (c.code || '').toUpperCase() === collegeCode.toUpperCase();
+          const sameCode = targetCode && (c.code || '').trim().toUpperCase() === targetCode;
           return !sameId && !sameCode;
         })
       );

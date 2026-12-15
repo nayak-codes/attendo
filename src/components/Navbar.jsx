@@ -100,10 +100,10 @@ const Navbar = () => {
 
           <div className="user-chip">
             <div className="user-avatar-sm">
-              {(user.name || 'U').charAt(0).toUpperCase()}
+              {String(user.name || 'U').charAt(0).toUpperCase()}
             </div>
             <div className="user-info">
-              <span className="user-name-sm">{user.name?.split(' ')[0] || 'User'}</span>
+              <span className="user-name-sm">{String(user.name || 'User').split(' ')[0]}</span>
               <span className="user-role-sm">{roleMeta.label}</span>
             </div>
           </div>

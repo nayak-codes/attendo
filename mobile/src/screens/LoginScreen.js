@@ -54,7 +54,11 @@ export default function LoginScreen({ onNavigate }) {
   const [infoModalKey, setInfoModalKey] = useState(null);
 
   useEffect(() => {
-    if (colleges.length > 0 && !colleges.some((c) => c.code === selectedCollegeCode)) {
+    if (colleges.length === 0) {
+      if (selectedCollegeCode) setSelectedCollegeCode('');
+      return;
+    }
+    if (!colleges.some((c) => c.code === selectedCollegeCode)) {
       setSelectedCollegeCode(colleges[0].code);
     }
   }, [colleges, selectedCollegeCode]);
@@ -75,6 +79,11 @@ export default function LoginScreen({ onNavigate }) {
         } else {
           setError(result.error || 'Authentication failed.');
         }
+        return;
+      }
+
+      if (!selectedCollegeCode) {
+        setError('No college selected. Add a college from Platform Admin first.');
         return;
       }
 
@@ -117,10 +126,10 @@ export default function LoginScreen({ onNavigate }) {
 
   const roleIdPlaceholder =
     role === 'teacher'
-      ? `${selectedCollegeCode}-T-001`
+      ? `${selectedCollegeCode || 'COL'}-T-001`
       : role === 'admin'
-      ? `${selectedCollegeCode}-ADMIN`
-      : `${selectedCollegeCode}2101`;
+      ? `${selectedCollegeCode || 'COL'}-ADMIN`
+      : `${selectedCollegeCode || 'COL'}2101`;
 
   const activeInfo = infoModalKey ? INFO_CONTENT[infoModalKey] : null;
 
@@ -233,41 +242,55 @@ export default function LoginScreen({ onNavigate }) {
               </View>
 
               <Text style={[styles.label, { color: colors.textSecondary }]}>College</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.collegeScroll}
-              >
-                {colleges.map((c) => {
-                  const isSelected = selectedCollegeCode === c.code;
-                  return (
-                    <TouchableOpacity
-                      key={c.code}
-                      style={[
-                        styles.collegePill,
-                        {
-                          backgroundColor: isSelected ? colors.accentBlueGlow : colors.bgPrimary,
-                          borderColor: isSelected ? colors.accentBlue : colors.borderSubtle,
-                        },
-                      ]}
-                      onPress={() => setSelectedCollegeCode(c.code)}
-                      activeOpacity={0.75}
-                    >
-                      <Text
+              {colleges.length === 0 ? (
+                <View
+                  style={[
+                    styles.collegeEmptyBox,
+                    { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle },
+                  ]}
+                >
+                  <Ionicons name="business-outline" size={16} color={colors.textMuted} />
+                  <Text style={[styles.collegeEmptyText, { color: colors.textMuted }]}>
+                    No colleges provisioned yet. Use Platform Admin below to add one.
+                  </Text>
+                </View>
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.collegeScroll}
+                >
+                  {colleges.map((c) => {
+                    const isSelected = selectedCollegeCode === c.code;
+                    return (
+                      <TouchableOpacity
+                        key={c.code}
                         style={[
-                          styles.collegePillCode,
-                          { color: isSelected ? colors.accentBlue : colors.textPrimary },
+                          styles.collegePill,
+                          {
+                            backgroundColor: isSelected ? colors.accentBlueGlow : colors.bgPrimary,
+                            borderColor: isSelected ? colors.accentBlue : colors.borderSubtle,
+                          },
                         ]}
+                        onPress={() => setSelectedCollegeCode(c.code)}
+                        activeOpacity={0.75}
                       >
-                        {c.code}
-                      </Text>
-                      <Text style={[styles.collegePillCity, { color: colors.textMuted }]} numberOfLines={1}>
-                        {c.city}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+                        <Text
+                          style={[
+                            styles.collegePillCode,
+                            { color: isSelected ? colors.accentBlue : colors.textPrimary },
+                          ]}
+                        >
+                          {c.code}
+                        </Text>
+                        <Text style={[styles.collegePillCity, { color: colors.textMuted }]} numberOfLines={1}>
+                          {c.city}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
 
               <Text style={[styles.label, { color: colors.textSecondary }]}>{roleIdLabel}</Text>
               <View
@@ -522,6 +545,21 @@ const styles = StyleSheet.create({
   },
   collegeScroll: {
     marginBottom: 10,
+  },
+  collegeEmptyBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginBottom: 10,
+  },
+  collegeEmptyText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
   },
   collegePill: {
     borderWidth: 1.5,

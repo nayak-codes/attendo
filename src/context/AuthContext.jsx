@@ -1,12 +1,58 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { db, collection, doc, query, where, getDocs, addDoc, deleteDoc, onSnapshot } from '../firebase';
+import { db, collection, doc, query, where, getDocs, addDoc, deleteDoc, onSnapshot, writeBatch } from '../firebase';
 
-const AuthContext = createContext(null);
-export const useAuth = () => useContext(AuthContext);
+const TENANT_COLLECTIONS = [
+  'users',
+  'students',
+  'sections',
+  'timetables',
+  'collegeConfig',
+  'sessions',
+  'attendance',
+  'attendanceSessions',
+  'notifications',
+];
+
+const normalizeCollegeRecord = (raw) => {
+  const code = (raw.code || '').trim().toUpperCase();
+  return {
+    ...raw,
+    code,
+    name: (raw.name || '').trim(),
+    city: (raw.city || '').trim(),
+  };
+};
+
+const matchesUserInCollege = (data, upperId, targetCollege) => {
+  const cId = (data.collegeId || '').toUpperCase().trim();
+  const rNo = (data.rollNo || '').toUpperCase().trim();
+  const docCol = (data.collegeCode || '').toUpperCase().trim();
+  return Boolean(targetCollege) && docCol === targetCollege && (cId === upperId || rNo === upperId);
+};
+
+const DEFAULT_AUTH_CONTEXT = {
+  user: null,
+  login: async () => ({ success: false, error: 'Authentication service not ready.' }),
+  logout: () => {},
+  colleges: [],
+  addCollege: async () => ({ success: false, error: 'Authentication service not ready.' }),
+  deleteCollege: async () => ({ success: false, error: 'Authentication service not ready.' }),
+  authLoading: false,
+  authError: '',
+  theme: 'light',
+  toggleTheme: () => {},
+};
+
+const AuthContext = import.meta.hot?.data?.AuthContext || createContext(DEFAULT_AUTH_CONTEXT);
+if (import.meta.hot) {
+  import.meta.hot.data.AuthContext = AuthContext;
+}
+export const useAuth = () => useContext(AuthContext) || DEFAULT_AUTH_CONTEXT;
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [colleges, setColleges] = useState([]);
+  const [collegesLoaded, setCollegesLoaded] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [theme, setTheme] = useState(() => {
@@ -36,10 +82,16 @@ export const AuthProvider = ({ children }) => {
     try {
       const savedUser = localStorage.getItem('smart_attendance_user');
       if (savedUser) {
-        setUser(JSON.parse(savedUser));
+        const parsed = JSON.parse(savedUser);
+        if (parsed && typeof parsed === 'object' && parsed.role) {
+          setUser(parsed);
+        } else {
+          localStorage.removeItem('smart_attendance_user');
+        }
       }
     } catch (e) {
       console.warn('Failed to restore user session:', e);
+      try { localStorage.removeItem('smart_attendance_user'); } catch (_) {}
     }
 
     try {
@@ -50,9 +102,11 @@ export const AuthProvider = ({ children }) => {
         }));
         const map = new Map();
         fetchedColleges.forEach(fc => {
-          if (fc.code) map.set(fc.code.toUpperCase(), fc);
+          const normalized = normalizeCollegeRecord(fc);
+          if (normalized.code) map.set(normalized.code, normalized);
         });
         setColleges(Array.from(map.values()));
+        setCollegesLoaded(true);
       }, (err) => {
         console.warn('Firestore colleges subscription error:', err.message);
       });
@@ -62,15 +116,36 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
+  // Auto-clear stale cached college sessions if their college no longer exists
+  useEffect(() => {
+    if (!collegesLoaded || !user || user.role === 'superadmin') return;
+    const userCol = (user.selectedCollegeCode || user.collegeCode || '').trim().toUpperCase();
+    const exists = Boolean(userCol) && colleges.some((c) => (c.code || '').trim().toUpperCase() === userCol);
+    if (!exists) {
+      setUser(null);
+      try { localStorage.removeItem('smart_attendance_user'); } catch (e) {}
+    }
+  }, [collegesLoaded, colleges, user]);
+
   const addCollege = async (collegeData) => {
     const { adminId, adminPassword, ...colInfo } = collegeData;
-    const finalAdminId = adminId || `${colInfo.code}-ADMIN`;
-    const finalAdminPass = adminPassword || '';
+    const cleanCode = (colInfo.code || '').trim().toUpperCase();
+    const cleanName = (colInfo.name || '').trim();
+    const cleanCity = (colInfo.city || '').trim();
+    const finalAdminId = (adminId || `${cleanCode}-ADMIN`).trim();
+    const finalAdminPass = (adminPassword || '').trim();
+    const normalizedColInfo = {
+      ...colInfo,
+      code: cleanCode,
+      name: cleanName,
+      city: cleanCity,
+      serverUrl: `${cleanCode.toLowerCase()}.smartattendance.edu`,
+    };
 
     try {
       // 1. Save college to /colleges
       const docRef = await addDoc(collection(db, 'colleges'), {
-        ...colInfo,
+        ...normalizedColInfo,
         adminId: finalAdminId,
         adminPassword: finalAdminPass,
         status: 'Active',
@@ -81,17 +156,18 @@ export const AuthProvider = ({ children }) => {
       await addDoc(collection(db, 'users'), {
         collegeId: finalAdminId,
         password: finalAdminPass,
-        name: `${colInfo.name} Admin`,
+        name: `${cleanName} Admin`,
         role: 'admin',
-        collegeCode: colInfo.code,
+        collegeCode: cleanCode,
         createdAt: new Date().toISOString()
       });
 
-      const newCol = { id: docRef.id, ...colInfo, adminId: finalAdminId, adminPassword: finalAdminPass, status: 'Active' };
+      const newCol = { id: docRef.id, ...normalizedColInfo, adminId: finalAdminId, adminPassword: finalAdminPass, status: 'Active' };
       setColleges(prev => {
         const map = new Map();
         [...prev, newCol].forEach(c => {
-          if (c.code) map.set(c.code.toUpperCase(), c);
+          const codeKey = (c.code || '').trim().toUpperCase();
+          if (codeKey) map.set(codeKey, { ...c, code: codeKey });
         });
         return Array.from(map.values());
       });
@@ -103,21 +179,34 @@ export const AuthProvider = ({ children }) => {
 
   const deleteCollege = async (collegeId, collegeCode) => {
     try {
+      const targetCode = (collegeCode || '').trim().toUpperCase();
       if (collegeId && !String(collegeId).startsWith('col_')) {
         await deleteDoc(doc(db, 'colleges', collegeId));
       }
-      // Also delete any duplicate /colleges docs matching this code cleanly
-      if (collegeCode) {
-        const snap = await getDocs(
-          query(collection(db, 'colleges'), where('code', '==', collegeCode.toUpperCase()))
-        );
-        await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, 'colleges', d.id))));
+      if (targetCode) {
+        // Delete matching /colleges docs (including whitespace/case variants) and tenant records
+        const colSnap = await getDocs(collection(db, 'colleges'));
+        const colRefs = colSnap.docs
+          .filter((d) => (d.data().code || '').trim().toUpperCase() === targetCode)
+          .map((d) => d.ref);
+        for (let i = 0; i < colRefs.length; i += 400) {
+          const batch = writeBatch(db);
+          colRefs.slice(i, i + 400).forEach((ref) => batch.delete(ref));
+          await batch.commit();
+        }
+        for (const colName of TENANT_COLLECTIONS) {
+          const snap = await getDocs(query(collection(db, colName), where('collegeCode', '==', targetCode)));
+          for (let i = 0; i < snap.docs.length; i += 400) {
+            const batch = writeBatch(db);
+            snap.docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+            await batch.commit();
+          }
+        }
       }
       setColleges((prev) =>
         prev.filter((c) => {
           const sameId = collegeId && c.id === collegeId;
-          const sameCode =
-            collegeCode && (c.code || '').toUpperCase() === collegeCode.toUpperCase();
+          const sameCode = targetCode && (c.code || '').trim().toUpperCase() === targetCode;
           return !sameId && !sameCode;
         })
       );
@@ -163,14 +252,7 @@ export const AuthProvider = ({ children }) => {
       const snapshot = await getDocs(q);
 
       if (!snapshot.empty) {
-        const matchedDoc = snapshot.docs.find(d => {
-          const data = d.data();
-          const cId = (data.collegeId || '').toUpperCase().trim();
-          const rNo = (data.rollNo || '').toUpperCase().trim();
-          const docCol = (data.collegeCode || '').toUpperCase().trim();
-          const colOk = !targetCollege || !docCol || docCol === targetCollege;
-          return colOk && (cId === upperId || rNo === upperId);
-        });
+        const matchedDoc = snapshot.docs.find((d) => matchesUserInCollege(d.data(), upperId, targetCollege));
 
         if (matchedDoc) {
           const userData = matchedDoc.data();
@@ -198,14 +280,7 @@ export const AuthProvider = ({ children }) => {
       // Check across roles if role differs on stored doc
       const qAll = query(collection(db, 'users'));
       const allSnapshot = await getDocs(qAll);
-      const matchedDocAnyRole = allSnapshot.docs.find(d => {
-        const data = d.data();
-        const cId = (data.collegeId || '').toUpperCase().trim();
-        const rNo = (data.rollNo || '').toUpperCase().trim();
-        const docCol = (data.collegeCode || '').toUpperCase().trim();
-        const colOk = !targetCollege || !docCol || docCol === targetCollege;
-        return colOk && (cId === upperId || rNo === upperId);
-      });
+      const matchedDocAnyRole = allSnapshot.docs.find((d) => matchesUserInCollege(d.data(), upperId, targetCollege));
 
       if (matchedDocAnyRole) {
         const userData = matchedDocAnyRole.data();

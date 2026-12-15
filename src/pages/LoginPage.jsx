@@ -26,7 +26,11 @@ const LoginPage = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (colleges.length > 0 && !colleges.some((c) => c.code === selectedCollegeCode)) {
+    if (colleges.length === 0) {
+      if (selectedCollegeCode) setSelectedCollegeCode('');
+      return;
+    }
+    if (!colleges.some((c) => c.code === selectedCollegeCode)) {
       setSelectedCollegeCode(colleges[0].code);
     }
   }, [colleges, selectedCollegeCode]);
@@ -142,7 +146,7 @@ const LoginPage = () => {
                     onChange={(e) => setSelectedCollegeCode(e.target.value)}
                   >
                     {colleges.length === 0 ? (
-                      <option value="">No colleges provisioned yet</option>
+                      <option value="">No colleges provisioned yet — use Super Admin</option>
                     ) : (
                       colleges.map((c) => (
                         <option key={c.code} value={c.code}>

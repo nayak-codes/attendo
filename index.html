@@ -12,6 +12,80 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      (function () {
+        var root = document.getElementById('root');
+        var errors = [];
+        function escapeHtml(s) {
+          return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+        function showBootDiagnostic(reason) {
+          if (!root || root.childElementCount > 0) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#f8fafc;color:#0f172a;font-family:Inter,system-ui,sans-serif">' +
+            '<div style="max-width:520px;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 8px 24px rgba(15,23,42,.08)">' +
+            '<h2 style="font-size:18px;font-weight:700;margin:0 0 8px">Unable to load Knapsack</h2>' +
+            '<p style="font-size:13px;color:#475569;margin:0 0 12px;line-height:1.5;word-break:break-word">' + reason + '</p>' +
+            '<p style="font-size:12px;color:#64748b;margin:0 0 14px;line-height:1.5">Stop the running terminal (Ctrl+C), run <code>npm run dev -- --force</code>, then click Reload.</p>' +
+            '<button onclick="try{localStorage.removeItem(\'smart_attendance_user\')}catch(e){};location.reload()" style="background:#1d4ed8;color:#fff;border:none;border-radius:10px;padding:9px 15px;font-weight:600;font-size:13px;cursor:pointer">Reset Session &amp; Reload</button>' +
+            '</div></div>';
+        }
+        async function diagnoseModuleFailure(entrySrc) {
+          var queue = [entrySrc];
+          var visited = {};
+          while (queue.length > 0 && Object.keys(visited).length < 25) {
+            var url = queue.shift();
+            if (!url || visited[url]) continue;
+            visited[url] = true;
+            try {
+              var res = await fetch(url, { cache: 'no-store' });
+              if (!res.ok) {
+                return escapeHtml(url + ' -> HTTP ' + res.status + ' ' + res.statusText);
+              }
+              if (url.indexOf('/src/') !== -1 && !/\.css($|\?)/.test(url)) {
+                var text = await res.text();
+                var matches = text.match(/["'](\/(?:src|node_modules)\/[^"']+)["']/g) || [];
+                for (var i = 0; i < matches.length; i++) {
+                  var dep = matches[i].slice(1, -1);
+                  if (!/\.css($|\?)/.test(dep) && !visited[dep]) queue.push(dep);
+                }
+              }
+            } catch (e) {
+              return escapeHtml(url + ' -> ' + (e.message || e));
+            }
+          }
+          return escapeHtml('Failed to load script: ' + entrySrc);
+        }
+        window.addEventListener('error', function (ev) {
+          if (ev.target && ev.target !== window && ev.target.tagName !== 'SCRIPT') return;
+          if (ev.target && ev.target.tagName === 'SCRIPT' && ev.target.src) {
+            diagnoseModuleFailure(ev.target.src).then(function (detail) {
+              errors.push(detail);
+              showBootDiagnostic(errors.join('<br/>'));
+            });
+            return;
+          }
+          var msg = ev.message || 'Startup script error';
+          errors.push(escapeHtml(msg));
+          showBootDiagnostic(errors.join('<br/>'));
+        }, true);
+        window.addEventListener('unhandledrejection', function (ev) {
+          var reason = ev && ev.reason;
+          var msg = (reason && (reason.message || reason)) || 'Unhandled startup error';
+          errors.push(escapeHtml(msg));
+          showBootDiagnostic(errors.join('<br/>'));
+        });
+        setTimeout(function () {
+          if (root && root.childElementCount === 0) {
+            showBootDiagnostic(
+              errors.length
+                ? errors.join('<br/>')
+                : 'React app did not mount. Stop the running Vite server (Ctrl+C), run <code>npm run dev -- --force</code>, and hard refresh Chrome (Ctrl+Shift+R).'
+            );
+          }
+        }, 4000);
+      })();
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

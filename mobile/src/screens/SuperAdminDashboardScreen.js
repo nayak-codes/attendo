@@ -45,22 +45,28 @@ export default function SuperAdminDashboardScreen({ onNavigate }) {
   const totalTeachers = colleges.reduce((acc, c) => acc + (Number(c.teachersCount) || 0), 0);
 
   const handleAddCollege = async () => {
-    if (!newCol.name || !newCol.code || !newCol.city || !newCol.adminId || !newCol.adminPassword) {
+    const cleanName = newCol.name.trim();
+    const cleanCode = newCol.code.trim().toUpperCase();
+    const cleanCity = newCol.city.trim();
+    const cleanAdminId = newCol.adminId.trim();
+    const cleanPass = newCol.adminPassword.trim();
+
+    if (!cleanName || !cleanCode || !cleanCity || !cleanAdminId || !cleanPass) {
       Alert.alert('Missing Fields', 'Fill in Name, Code, City, Admin ID, and Password.');
       return;
     }
 
     setSubmitting(true);
     const payload = {
-      name: newCol.name,
-      code: newCol.code.toUpperCase(),
-      city: newCol.city,
-      adminId: newCol.adminId,
-      adminPassword: newCol.adminPassword,
+      name: cleanName,
+      code: cleanCode,
+      city: cleanCity,
+      adminId: cleanAdminId,
+      adminPassword: cleanPass,
       studentsCount: Number(newCol.studentsCount) || 0,
       teachersCount: Number(newCol.teachersCount) || 0,
       plan: 'Enterprise',
-      serverUrl: `${newCol.code.toLowerCase()}.smartattendance.edu`,
+      serverUrl: `${cleanCode.toLowerCase()}.smartattendance.edu`,
       createdAt: new Date().toISOString(),
     };
 

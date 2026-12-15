@@ -11,6 +11,104 @@ import SuperAdminDashboard from './pages/SuperAdminDashboard';
 import CollegeAdminDashboard from './pages/CollegeAdminDashboard';
 import CoordinatorDashboard from './pages/CoordinatorDashboard';
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'Unexpected application error.',
+    };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('App render error caught by ErrorBoundary:', error, info);
+  }
+
+  handleResetAndReload = () => {
+    try {
+      localStorage.removeItem('smart_attendance_user');
+    } catch (_) {}
+    window.location.href = '/';
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            backgroundColor: '#f8fafc',
+            color: '#0f172a',
+            fontFamily: 'Inter, system-ui, sans-serif',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '460px',
+              width: '100%',
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: '16px',
+              padding: '28px',
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
+            }}
+          >
+            <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '8px' }}>
+              Something went wrong
+            </h2>
+            <p style={{ fontSize: '0.88rem', color: '#475569', marginBottom: '14px', lineHeight: 1.5 }}>
+              {this.state.errorMessage}
+            </p>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={this.handleResetAndReload}
+                style={{
+                  background: '#1d4ed8',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '10px',
+                  padding: '10px 16px',
+                  fontWeight: 600,
+                  fontSize: '0.85rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Reset Session &amp; Reload
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                style={{
+                  background: '#f1f5f9',
+                  color: '#0f172a',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '10px',
+                  padding: '10px 16px',
+                  fontWeight: 600,
+                  fontSize: '0.85rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Reload Page
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // Protected route wrapper
 const ProtectedRoute = ({ children, allowedRole }) => {
   const { user } = useAuth();
@@ -92,13 +190,15 @@ const AppRoutes = () => {
 
 const App = () => {
   return (
-    <BrowserRouter>
-      <AuthProvider>
-        <AttendanceProvider>
-          <AppRoutes />
-        </AttendanceProvider>
-      </AuthProvider>
-    </BrowserRouter>
+    <AppErrorBoundary>
+      <BrowserRouter>
+        <AuthProvider>
+          <AttendanceProvider>
+            <AppRoutes />
+          </AttendanceProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </AppErrorBoundary>
   );
 };
 

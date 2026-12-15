@@ -18,8 +18,26 @@ import {
   getSessionSubmittedAtMs,
 } from '../utils/attendancePolicy';
 
-const AttendanceContext = createContext(null);
-export const useAttendance = () => useContext(AttendanceContext);
+const DEFAULT_ATTENDANCE_CONTEXT = {
+  sessions: [],
+  liveTeacherSessions: [],
+  submitAttendance: async () => null,
+  getAttendanceBySessionId: async () => [],
+  submitting: false,
+  loading: false,
+  attendanceRecords: [],
+  notifications: [],
+  timetables: [],
+  collegeConfig: null,
+  getStudentAttendance: () => ({}),
+  markNotificationRead: async () => {},
+};
+
+const AttendanceContext = import.meta.hot?.data?.AttendanceContext || createContext(DEFAULT_ATTENDANCE_CONTEXT);
+if (import.meta.hot) {
+  import.meta.hot.data.AttendanceContext = AttendanceContext;
+}
+export const useAttendance = () => useContext(AttendanceContext) || DEFAULT_ATTENDANCE_CONTEXT;
 
 export const AttendanceProvider = ({ children }) => {
   const { user } = useAuth();

@@ -4,6 +4,13 @@
  */
 import { db, collection, query, where, getDocs } from './firebaseConfig';
 
+const matchesUserInCollege = (data, upperId, targetCollege) => {
+  const cId = (data.collegeId || '').toUpperCase().trim();
+  const rNo = (data.rollNo || '').toUpperCase().trim();
+  const docCol = (data.collegeCode || '').toUpperCase().trim();
+  return Boolean(targetCollege) && docCol === targetCollege && (cId === upperId || rNo === upperId);
+};
+
 export async function loginUser(collegeId, password, role, selectedCollegeCode = '') {
   const cleanId = (collegeId || '').trim();
   const cleanPass = (password || '').trim();
@@ -18,14 +25,7 @@ export async function loginUser(collegeId, password, role, selectedCollegeCode =
     const snapshot = await getDocs(qRole);
 
     if (!snapshot.empty) {
-      const matchedDoc = snapshot.docs.find(d => {
-        const data = d.data();
-        const cId = (data.collegeId || '').toUpperCase().trim();
-        const rNo = (data.rollNo || '').toUpperCase().trim();
-        const docCol = (data.collegeCode || '').toUpperCase().trim();
-        const colOk = !targetCollege || !docCol || docCol === targetCollege;
-        return colOk && (cId === upperId || rNo === upperId);
-      });
+      const matchedDoc = snapshot.docs.find((d) => matchesUserInCollege(d.data(), upperId, targetCollege));
 
       if (matchedDoc) {
         const userData = matchedDoc.data();
@@ -45,14 +45,7 @@ export async function loginUser(collegeId, password, role, selectedCollegeCode =
     // 2. Query across all users in selected institution if role differs
     const qAll = query(usersRef);
     const allSnapshot = await getDocs(qAll);
-    const matchedDocAnyRole = allSnapshot.docs.find(d => {
-      const data = d.data();
-      const cId = (data.collegeId || '').toUpperCase().trim();
-      const rNo = (data.rollNo || '').toUpperCase().trim();
-      const docCol = (data.collegeCode || '').toUpperCase().trim();
-      const colOk = !targetCollege || !docCol || docCol === targetCollege;
-      return colOk && (cId === upperId || rNo === upperId);
-    });
+    const matchedDocAnyRole = allSnapshot.docs.find((d) => matchesUserInCollege(d.data(), upperId, targetCollege));
 
     if (matchedDocAnyRole) {
       const userData = matchedDocAnyRole.data();
