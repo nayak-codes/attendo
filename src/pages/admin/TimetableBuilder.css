@@ -36,11 +36,14 @@
 }
 
 .tt-title {
-  font-size: 22px;
-  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 700;
   color: var(--text-primary);
-  margin: 0 0 6px 0;
-  font-family: 'Space Grotesk', sans-serif;
+  margin: 0 0 4px 0;
+  letter-spacing: -0.015em;
 }
 
 .tt-sub {
@@ -55,6 +58,9 @@
 }
 
 .btn-tt-config {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
@@ -74,7 +80,10 @@
 }
 
 .btn-tt-save {
-  background: linear-gradient(135deg, var(--accent-blue), #2563eb);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--accent-blue);
   border: none;
   color: white;
   padding: 10px 20px;
@@ -83,11 +92,11 @@
   font-weight: 700;
   cursor: pointer;
   transition: all 0.2s;
-  box-shadow: var(--shadow-blue);
+  box-shadow: var(--shadow-sm);
 }
 
 .btn-tt-save.saved {
-  background: linear-gradient(135deg, #10b981, #059669);
+  background: var(--present-color);
 }
 
 .btn-tt-save:disabled {
@@ -111,6 +120,12 @@
   box-shadow: var(--shadow-sm);
 }
 
+.tt-config-summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .tt-config-summary strong {
   color: var(--accent-blue);
 }
@@ -129,16 +144,16 @@
 
 /* Section Selector */
 .tt-section-selector {
-  margin-bottom: 24px;
+  margin-bottom: 18px;
 }
 
 .tt-selector-label {
   display: block;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--text-muted);
-  margin-bottom: 10px;
-  letter-spacing: 0.5px;
+  margin-bottom: 8px;
+  letter-spacing: 0.3px;
 }
 
 .tt-sections-list {
@@ -151,12 +166,12 @@
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  padding: 9px 18px;
-  border-radius: var(--radius-full);
+  padding: 8px 14px;
+  border-radius: 10px;
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -167,29 +182,32 @@
   background: var(--accent-blue);
   border-color: var(--accent-blue);
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+  box-shadow: var(--shadow-sm);
 }
 
 .tt-sec-btn.active .tt-sec-year {
-  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
 }
 
 .tt-sec-btn:hover:not(.active) {
   border-color: var(--accent-blue);
   color: var(--text-primary);
-  transform: translateY(-1px);
 }
 
 .tt-sec-year {
   font-size: 11px;
   color: var(--text-muted);
   font-weight: 600;
-  background: var(--bg-secondary);
+  background: var(--bg-glass);
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: 5px;
 }
 
 .tt-no-sections {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   color: var(--absent-color);
   font-size: 13px;
   background: var(--absent-bg);
@@ -557,19 +575,18 @@
 }
 
 .btn-tt-confirm {
-  background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+  background: var(--accent-blue);
   border: none;
   color: white;
-  padding: 10px 22px;
-  border-radius: 12px;
+  padding: 10px 20px;
+  border-radius: 10px;
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.2s ease;
-  box-shadow: var(--shadow-blue);
+  transition: opacity 0.15s ease;
+  box-shadow: var(--shadow-sm);
 }
 
 .btn-tt-confirm:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(59, 130, 246, 0.4);
+  opacity: 0.92;
 }

@@ -6,21 +6,42 @@
  */
 import {
   db,
-  collection, doc, updateDoc, writeBatch,
+  collection, doc, getDoc, getDocs, updateDoc, writeBatch,
   onSnapshot, query, where,
   serverTimestamp,
 } from './firebaseConfig';
+import {
+  canEditAttendanceSession,
+  getSessionSubmittedAtMs,
+} from '../utils/attendancePolicy';
 
 /**
  * Submit a completed attendance session to Firestore.
  */
 export async function submitSession(sessionInfo, attendanceList) {
   const batch = writeBatch(db);
+  const actorRole = String(sessionInfo.editedByRole || sessionInfo.actorRole || 'teacher')
+    .toLowerCase()
+    .trim();
 
   let sessionId = sessionInfo.existingSessionId || sessionInfo.id;
+  let existingData = null;
+  let isUpdatingExisting = false;
+
+  if (sessionId) {
+    try {
+      const existingSnap = await getDoc(doc(db, 'sessions', sessionId));
+      if (existingSnap.exists()) {
+        existingData = { id: existingSnap.id, ...existingSnap.data() };
+        isUpdatingExisting = true;
+      }
+    } catch (e) {
+      console.warn('Error fetching session by ID:', e.message);
+    }
+  }
 
   // If no explicit ID passed, check if a session with same date, section, subject & session exists
-  if (!sessionId) {
+  if (!isUpdatingExisting) {
     try {
       const q = query(
         collection(db, 'sessions'),
@@ -32,9 +53,26 @@ export async function submitSession(sessionInfo, attendanceList) {
       const snap = await getDocs(q);
       if (!snap.empty) {
         sessionId = snap.docs[0].id;
+        existingData = { id: snap.docs[0].id, ...snap.docs[0].data() };
+        isUpdatingExisting = true;
       }
     } catch (e) {
       console.warn('Error checking existing session in Firestore:', e.message);
+    }
+  }
+
+  // Enforce 10-hour faculty edit lock when updating an existing session
+  if (isUpdatingExisting && existingData) {
+    const access = canEditAttendanceSession({
+      session: existingData,
+      role: actorRole,
+    });
+    if (!access.allowed) {
+      const err = new Error(
+        'The 10-hour edit window has expired. Only an Admin can edit this attendance record.'
+      );
+      err.code = 'EDIT_WINDOW_EXPIRED';
+      throw err;
     }
   }
 
@@ -46,25 +84,65 @@ export async function submitSession(sessionInfo, attendanceList) {
     sessionId = sessionRef.id;
   }
 
+  const nowMs = Date.now();
+  const preservedSubmittedMs = isUpdatingExisting
+    ? (getSessionSubmittedAtMs(existingData) ??
+        getSessionSubmittedAtMs(sessionInfo) ??
+        nowMs)
+    : nowMs;
+
+  const resolvedCollegeCode =
+    sessionInfo.collegeCode || existingData?.collegeCode || '';
+  const resolvedTeacherId = isUpdatingExisting
+    ? (existingData?.teacherId || sessionInfo.teacherId || 'unknown')
+    : (sessionInfo.teacherId || 'unknown');
+  const resolvedTeacherName = isUpdatingExisting
+    ? (existingData?.teacherName || sessionInfo.teacherName || '')
+    : (sessionInfo.teacherName || '');
+
+  const compactStudents = attendanceList.map((record) => ({
+    studentId: record.studentId || record.id,
+    rollNo: record.rollNo || '',
+    name: record.name || '',
+    status: record.status,
+  }));
+
   const sessionData = {
     subject: sessionInfo.subject,
     section: sessionInfo.section,
-    year: sessionInfo.year,
-    department: sessionInfo.department || 'CSE',
+    year: sessionInfo.year || existingData?.year || '',
+    department: sessionInfo.department || existingData?.department || 'CSE',
+    collegeCode: resolvedCollegeCode,
     session: sessionInfo.session,
+    time: sessionInfo.session,
     date: sessionInfo.date,
-    teacherId: sessionInfo.teacherId || 'unknown',
-    teacherName: sessionInfo.teacherName || '',
+    teacherId: resolvedTeacherId,
+    teacherName: resolvedTeacherName,
     presentCount: attendanceList.filter(a => a.status === 'present').length,
     absentCount: attendanceList.filter(a => a.status === 'absent').length,
     totalCount: attendanceList.length,
-    submittedAt: serverTimestamp(),
+    students: compactStudents,
+    firstSubmittedAtMs: preservedSubmittedMs,
+    submittedAtMs: preservedSubmittedMs,
+    firstSubmittedAt: isUpdatingExisting
+      ? (existingData?.firstSubmittedAt || existingData?.submittedAt || serverTimestamp())
+      : serverTimestamp(),
+    submittedAt: isUpdatingExisting
+      ? (existingData?.submittedAt || serverTimestamp())
+      : serverTimestamp(),
   };
+
+  if (isUpdatingExisting) {
+    sessionData.lastEditedAt = serverTimestamp();
+    sessionData.lastEditedAtMs = nowMs;
+    sessionData.lastEditedByRole = actorRole;
+    sessionData.lastEditedByName = sessionInfo.editedByName || sessionInfo.teacherName || '';
+  }
 
   batch.set(sessionRef, sessionData, { merge: true });
 
-  // Delete prior attendance records for this sessionId if updating an existing session
-  if (sessionInfo.existingSessionId || sessionInfo.id) {
+  // Delete prior attendance and notification records for this sessionId if updating
+  if (isUpdatingExisting) {
     try {
       const oldAttQ = query(
         collection(db, 'attendance'),
@@ -72,6 +150,15 @@ export async function submitSession(sessionInfo, attendanceList) {
       );
       const oldAttSnap = await getDocs(oldAttQ);
       oldAttSnap.forEach(d => {
+        batch.delete(d.ref);
+      });
+
+      const oldNotifQ = query(
+        collection(db, 'notifications'),
+        where('sessionId', '==', sessionId)
+      );
+      const oldNotifSnap = await getDocs(oldNotifQ);
+      oldNotifSnap.forEach(d => {
         batch.delete(d.ref);
       });
     } catch (e) {
@@ -90,9 +177,11 @@ export async function submitSession(sessionInfo, attendanceList) {
       status: record.status,
       subject: sessionInfo.subject,
       section: sessionInfo.section,
-      year: sessionInfo.year,
+      year: sessionInfo.year || existingData?.year || '',
+      collegeCode: resolvedCollegeCode,
       date: sessionInfo.date,
       session: sessionInfo.session,
+      teacherName: resolvedTeacherName,
       createdAt: serverTimestamp(),
     });
   });
@@ -108,6 +197,7 @@ export async function submitSession(sessionInfo, attendanceList) {
       sessionId: sessionId,
       subject: sessionInfo.subject,
       session: sessionInfo.session,
+      collegeCode: resolvedCollegeCode,
       date: sessionInfo.date,
       message: `You are absent in ${sessionInfo.subject} class (${sessionInfo.session}) on ${sessionInfo.date}.`,
       read: false,
@@ -117,6 +207,47 @@ export async function submitSession(sessionInfo, attendanceList) {
 
   await batch.commit();
   return sessionId;
+}
+
+/**
+ * Fetch student attendance records for a specific session ID.
+ * Used as fallback when an older session document does not embed students[].
+ */
+export async function getAttendanceBySessionId(sessionId) {
+  if (!sessionId) return [];
+  const q = query(
+    collection(db, 'attendance'),
+    where('sessionId', '==', sessionId)
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+
+/**
+ * Real-time listener: ALL sessions belonging to a college (used by Admin).
+ */
+export function subscribeCollegeSessions(collegeCode, callback) {
+  const target = (collegeCode || '').toUpperCase().trim();
+  if (!target) {
+    callback([]);
+    return () => {};
+  }
+  const q = query(collection(db, 'sessions'));
+  return onSnapshot(q, snapshot => {
+    const list = snapshot.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(s => Boolean(s.collegeCode) && s.collegeCode.toUpperCase().trim() === target)
+      .sort((a, b) => {
+        const ta = getSessionSubmittedAtMs(a) || 0;
+        const tb = getSessionSubmittedAtMs(b) || 0;
+        if (tb !== ta) return tb - ta;
+        return (b.date || '').localeCompare(a.date || '');
+      });
+    callback(list);
+  }, err => {
+    console.warn('subscribeCollegeSessions error:', err.message);
+    callback([]);
+  });
 }
 
 /**
@@ -171,7 +302,8 @@ export async function markNotificationRead(notifId) {
  * Real-time listener: college config (by collegeCode).
  */
 export function subscribeCollegeConfig(collegeCode, callback) {
-  const ref = doc(db, 'collegeConfig', collegeCode || 'VJIT');
+  if (!collegeCode) return () => {};
+  const ref = doc(db, 'collegeConfig', collegeCode);
   return onSnapshot(ref, snap => {
     if (snap.exists()) {
       callback(snap.data());
@@ -194,9 +326,13 @@ export function subscribeCollegeConfig(collegeCode, callback) {
  * Real-time listener: section timetables for college (by collegeCode).
  */
 export function subscribeCollegeTimetables(collegeCode, callback) {
+  if (!collegeCode) {
+    callback([]);
+    return () => {};
+  }
   const q = query(
     collection(db, 'timetables'),
-    where('collegeCode', '==', collegeCode || 'VJIT')
+    where('collegeCode', '==', collegeCode)
   );
   return onSnapshot(q, snapshot => {
     const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -238,17 +374,21 @@ export function subscribeTeacherSessions(date, section, callback) {
  * Reads from the 'users' collection where role=='student'.
  */
 export function subscribeStudentsBySection(collegeCode, section, callback) {
-  if (!collegeCode || !section) { callback([]); return () => {}; }
+  if (!section) { callback([]); return () => {}; }
   const q = query(
     collection(db, 'users'),
     where('role', '==', 'student'),
-    where('selectedCollegeCode', '==', collegeCode),
     where('section', '==', section)
   );
   return onSnapshot(q, snapshot => {
     const students = snapshot.docs
       .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (a.rollNo || '').localeCompare(b.rollNo || ''));
+      .filter(st => {
+        if (!collegeCode) return true;
+        const code = st.selectedCollegeCode || st.collegeCode || st.collegeId;
+        return !code || code.toString().toUpperCase() === collegeCode.toString().toUpperCase();
+      })
+      .sort((a, b) => (a.rollNo || a.collegeId || '').localeCompare(b.rollNo || b.collegeId || ''));
     callback(students);
   }, err => {
     console.warn('subscribeStudentsBySection error:', err.message);

@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Knapsack Smart Attendance</title>
+  <meta name="description" content="Privacy Policy for Knapsack Smart Attendance app. Learn how we collect, use, and protect your data." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-primary: #060B18;
+      --bg-secondary: #0D1526;
+      --bg-card: #111827;
+      --accent-blue: #3B82F6;
+      --accent-blue-light: #60A5FA;
+      --accent-glow: rgba(59,130,246,0.15);
+      --text-primary: #F9FAFB;
+      --text-secondary: #9CA3AF;
+      --text-muted: #6B7280;
+      --border: rgba(59,130,246,0.15);
+      --gradient: linear-gradient(135deg, #3B82F6, #6366F1);
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      line-height: 1.7;
+      min-height: 100vh;
+    }
+
+    /* ── Header ── */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      background: rgba(6,11,24,0.85);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .logo-wrap {
+      width: 40px; height: 40px;
+      background: var(--gradient);
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+      box-shadow: 0 0 18px rgba(59,130,246,0.45);
+    }
+
+    header h1 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      background: var(--gradient);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    header span {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-weight: 400;
+      margin-left: 4px;
+    }
+
+    /* ── Hero ── */
+    .hero {
+      text-align: center;
+      padding: 80px 24px 60px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(ellipse 60% 50% at 50% 0%, rgba(59,130,246,0.12) 0%, transparent 70%);
+      pointer-events: none;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(59,130,246,0.1);
+      border: 1px solid rgba(59,130,246,0.25);
+      border-radius: 999px;
+      padding: 6px 18px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--accent-blue-light);
+      margin-bottom: 28px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .hero h1 {
+      font-size: clamp(2rem, 5vw, 3rem);
+      font-weight: 800;
+      line-height: 1.2;
+      margin-bottom: 16px;
+    }
+
+    .hero h1 span {
+      background: var(--gradient);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero p {
+      color: var(--text-secondary);
+      font-size: 1rem;
+      max-width: 520px;
+      margin: 0 auto 24px;
+    }
+
+    .hero-meta {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .meta-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .meta-chip .dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--accent-blue);
+    }
+
+    /* ── Main Content ── */
+    main {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 0 24px 100px;
+    }
+
+    /* ── TOC ── */
+    .toc {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 32px;
+      margin-bottom: 48px;
+    }
+
+    .toc h2 {
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--accent-blue-light);
+      margin-bottom: 16px;
+    }
+
+    .toc ol {
+      list-style: none;
+      counter-reset: toc;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 8px;
+    }
+
+    .toc li { counter-increment: toc; }
+
+    .toc a {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 0.87rem;
+      padding: 6px 10px;
+      border-radius: 8px;
+      transition: all 0.2s;
+    }
+
+    .toc a::before {
+      content: counter(toc, decimal-leading-zero);
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--accent-blue);
+      min-width: 22px;
+    }
+
+    .toc a:hover {
+      color: var(--text-primary);
+      background: var(--accent-glow);
+    }
+
+    /* ── Section ── */
+    .section {
+      margin-bottom: 56px;
+      scroll-margin-top: 90px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .section-icon {
+      width: 42px; height: 42px;
+      background: var(--accent-glow);
+      border: 1px solid rgba(59,130,246,0.25);
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+
+    .section h2 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin-bottom: 20px;
+    }
+
+    .section p {
+      color: var(--text-secondary);
+      font-size: 0.94rem;
+      margin-bottom: 14px;
+    }
+
+    .section ul, .section ol {
+      padding-left: 0;
+      list-style: none;
+      margin-bottom: 14px;
+    }
+
+    .section li {
+      color: var(--text-secondary);
+      font-size: 0.94rem;
+      padding: 8px 14px 8px 40px;
+      position: relative;
+      border-left: 2px solid transparent;
+      border-radius: 0 8px 8px 0;
+      transition: all 0.2s;
+    }
+
+    .section li::before {
+      content: '▸';
+      position: absolute;
+      left: 14px;
+      color: var(--accent-blue);
+      font-size: 0.8rem;
+      top: 10px;
+    }
+
+    .section li:hover {
+      border-left-color: var(--accent-blue);
+      background: var(--accent-glow);
+      color: var(--text-primary);
+    }
+
+    /* ── Info Cards ── */
+    .info-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 24px;
+      margin-bottom: 20px;
+    }
+
+    .info-card h3 {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--accent-blue-light);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .info-card p {
+      margin-bottom: 0 !important;
+    }
+
+    /* ── Highlight Box ── */
+    .highlight {
+      background: linear-gradient(135deg, rgba(59,130,246,0.08), rgba(99,102,241,0.08));
+      border: 1px solid rgba(59,130,246,0.25);
+      border-radius: 14px;
+      padding: 20px 24px;
+      margin-bottom: 20px;
+    }
+
+    .highlight p {
+      color: var(--text-primary) !important;
+      font-weight: 500;
+      margin-bottom: 0 !important;
+    }
+
+    /* ── Contact Card ── */
+    .contact-card {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 36px;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .contact-card::before {
+      content: '';
+      position: absolute;
+      top: -40px; left: 50%;
+      transform: translateX(-50%);
+      width: 200px; height: 200px;
+      background: radial-gradient(circle, rgba(59,130,246,0.15), transparent 70%);
+      pointer-events: none;
+    }
+
+    .contact-card h3 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .contact-card p {
+      color: var(--text-secondary);
+      font-size: 0.9rem;
+      margin-bottom: 20px;
+    }
+
+    .contact-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--gradient);
+      color: #fff;
+      text-decoration: none;
+      padding: 12px 28px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      transition: transform 0.2s, box-shadow 0.2s;
+      box-shadow: 0 4px 20px rgba(59,130,246,0.35);
+    }
+
+    .contact-link:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 28px rgba(59,130,246,0.45);
+    }
+
+    /* ── Footer ── */
+    footer {
+      text-align: center;
+      border-top: 1px solid var(--border);
+      padding: 32px 24px;
+      color: var(--text-muted);
+      font-size: 0.8rem;
+    }
+
+    footer a { color: var(--accent-blue-light); text-decoration: none; }
+    footer strong { color: var(--text-secondary); }
+
+    @media (max-width: 600px) {
+      .hero { padding: 60px 20px 40px; }
+      .toc ol { grid-template-columns: 1fr; }
+      .contact-card { padding: 24px 20px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Header ── -->
+<header>
+  <div class="logo-wrap">🎒</div>
+  <div>
+    <h1>Knapsack<span>· Smart Attendance</span></h1>
+  </div>
+</header>
+
+<!-- ── Hero ── -->
+<div class="hero">
+  <div class="hero-badge">🔒 Privacy &amp; Data Protection</div>
+  <h1>Privacy <span>Policy</span></h1>
+  <p>We are committed to protecting your personal information and being transparent about how we use it.</p>
+  <div class="hero-meta">
+    <div class="meta-chip"><div class="dot"></div> Effective: October 4, 2026</div>
+    <div class="meta-chip"><div class="dot"></div> App: Knapsack v1.0.0</div>
+    <div class="meta-chip"><div class="dot"></div> Platform: Android</div>
+  </div>
+</div>
+
+<!-- ── Main ── -->
+<main>
+
+  <!-- Table of Contents -->
+  <nav class="toc" aria-label="Table of Contents">
+    <h2>📋 Contents</h2>
+    <ol>
+      <li><a href="#information">Information We Collect</a></li>
+      <li><a href="#usage">How We Use Your Data</a></li>
+      <li><a href="#sharing">Data Sharing</a></li>
+      <li><a href="#storage">Data Storage &amp; Security</a></li>
+      <li><a href="#rights">Your Rights</a></li>
+      <li><a href="#children">Children's Privacy</a></li>
+      <li><a href="#thirdparty">Third-Party Services</a></li>
+      <li><a href="#changes">Policy Changes</a></li>
+      <li><a href="#contact">Contact Us</a></li>
+    </ol>
+  </nav>
+
+  <div class="highlight">
+    <p>📌 Knapsack is a Smart Attendance tracking application designed for students and teachers at Malla Reddy University (MRDU). This policy explains how we handle your data within the app.</p>
+  </div>
+
+  <!-- 1. Information We Collect -->
+  <section class="section" id="information">
+    <div class="section-header">
+      <div class="section-icon">📥</div>
+      <h2>1. Information We Collect</h2>
+    </div>
+    <div class="divider"></div>
+
+    <div class="info-card">
+      <h3>👤 Account Information</h3>
+      <p>When you register or log in, we collect your name, college ID (student/teacher roll number), email address, role (student, teacher, or admin), and your college code.</p>
+    </div>
+
+    <div class="info-card">
+      <h3>📊 Attendance Data</h3>
+      <p>We collect attendance records including dates, subjects, sections, and present/absent status to track and display your attendance percentage.</p>
+    </div>
+
+    <div class="info-card">
+      <h3>📱 Device Information</h3>
+      <p>We may collect basic device information such as device type and OS version solely for debugging and improving app performance. We do <strong>not</strong> collect device identifiers for advertising.</p>
+    </div>
+
+    <div class="info-card">
+      <h3>📡 Usage Data</h3>
+      <p>Anonymous usage analytics (such as screen views and feature usage) may be collected through Firebase Analytics to help us improve the app experience.</p>
+    </div>
+  </section>
+
+  <!-- 2. How We Use Your Data -->
+  <section class="section" id="usage">
+    <div class="section-header">
+      <div class="section-icon">⚙️</div>
+      <h2>2. How We Use Your Data</h2>
+    </div>
+    <div class="divider"></div>
+    <p>We use your information solely to provide and improve the Knapsack Smart Attendance service:</p>
+    <ul>
+      <li>Authenticate and manage your account securely</li>
+      <li>Display and track your attendance records</li>
+      <li>Allow teachers to mark and manage attendance sessions</li>
+      <li>Send important academic notifications and alerts</li>
+      <li>Generate attendance reports and statistics</li>
+      <li>Improve app performance and fix bugs</li>
+      <li>Communicate critical service updates to users</li>
+    </ul>
+    <p>We <strong>never</strong> use your data for advertising, profiling, or selling to third parties.</p>
+  </section>
+
+  <!-- 3. Data Sharing -->
+  <section class="section" id="sharing">
+    <div class="section-header">
+      <div class="section-icon">🤝</div>
+      <h2>3. Data Sharing</h2>
+    </div>
+    <div class="divider"></div>
+    <p>We do <strong>not</strong> sell, rent, or trade your personal information. Data may be shared only in the following limited cases:</p>
+    <ul>
+      <li><strong>Within your institution:</strong> Attendance records are visible to authorized teachers and administrators at your college</li>
+      <li><strong>Firebase / Google:</strong> We use Firebase (by Google) for authentication, database, and analytics — governed by Google's Privacy Policy</li>
+      <li><strong>Legal requirements:</strong> If required by law or to protect the safety of our users</li>
+    </ul>
+  </section>
+
+  <!-- 4. Data Storage & Security -->
+  <section class="section" id="storage">
+    <div class="section-header">
+      <div class="section-icon">🔐</div>
+      <h2>4. Data Storage &amp; Security</h2>
+    </div>
+    <div class="divider"></div>
+    <p>Your data is stored securely on <strong>Google Firebase</strong> servers with industry-standard encryption. We implement the following security measures:</p>
+    <ul>
+      <li>Firebase Authentication with encrypted credentials</li>
+      <li>Firestore database with role-based security rules</li>
+      <li>HTTPS-only encrypted data transmission</li>
+      <li>Access controls ensuring only authorized users see relevant data</li>
+      <li>Regular security reviews and updates</li>
+    </ul>
+    <div class="info-card">
+      <h3>🗄️ Data Retention</h3>
+      <p>Your account and attendance data is retained for the duration of your enrollment or until you request deletion. You may request data deletion at any time by contacting us.</p>
+    </div>
+  </section>
+
+  <!-- 5. Your Rights -->
+  <section class="section" id="rights">
+    <div class="section-header">
+      <div class="section-icon">⚖️</div>
+      <h2>5. Your Rights</h2>
+    </div>
+    <div class="divider"></div>
+    <p>You have the following rights regarding your personal data:</p>
+    <ul>
+      <li><strong>Access:</strong> Request a copy of the personal data we hold about you</li>
+      <li><strong>Correction:</strong> Request correction of inaccurate or incomplete data</li>
+      <li><strong>Deletion:</strong> Request deletion of your account and associated data</li>
+      <li><strong>Portability:</strong> Request your data in a portable format</li>
+      <li><strong>Objection:</strong> Object to certain types of data processing</li>
+    </ul>
+    <p>To exercise any of these rights, please contact us using the details in the Contact section below.</p>
+  </section>
+
+  <!-- 6. Children's Privacy -->
+  <section class="section" id="children">
+    <div class="section-header">
+      <div class="section-icon">🧒</div>
+      <h2>6. Children's Privacy</h2>
+    </div>
+    <div class="divider"></div>
+    <p>Knapsack is designed for use by university students (typically 17 years and older) and academic staff. We do <strong>not</strong> knowingly collect personal information from children under 13 years of age.</p>
+    <p>If you believe a child under 13 has provided personal information to us, please contact us immediately and we will promptly delete such data.</p>
+  </section>
+
+  <!-- 7. Third-Party Services -->
+  <section class="section" id="thirdparty">
+    <div class="section-header">
+      <div class="section-icon">🔗</div>
+      <h2>7. Third-Party Services</h2>
+    </div>
+    <div class="divider"></div>
+    <p>Knapsack uses the following third-party services, each with their own privacy policies:</p>
+    <ul>
+      <li><strong>Google Firebase</strong> — Authentication, Firestore Database, Cloud Storage, Analytics</li>
+      <li><strong>Expo / EAS</strong> — App build and distribution platform</li>
+      <li><strong>Google Play</strong> — App distribution on Android devices</li>
+    </ul>
+    <p>We encourage you to review the privacy policies of these third-party services. We are not responsible for the privacy practices of external services.</p>
+  </section>
+
+  <!-- 8. Policy Changes -->
+  <section class="section" id="changes">
+    <div class="section-header">
+      <div class="section-icon">📝</div>
+      <h2>8. Policy Changes</h2>
+    </div>
+    <div class="divider"></div>
+    <p>We may update this Privacy Policy from time to time to reflect changes in our practices or for legal reasons. When we make significant changes, we will:</p>
+    <ul>
+      <li>Update the "Effective Date" at the top of this page</li>
+      <li>Notify users through the app or via email for major changes</li>
+      <li>Provide at least 7 days notice before changes take effect</li>
+    </ul>
+    <p>Your continued use of Knapsack after any changes constitutes your acceptance of the updated policy.</p>
+  </section>
+
+  <!-- 9. Contact -->
+  <section class="section" id="contact">
+    <div class="section-header">
+      <div class="section-icon">💬</div>
+      <h2>9. Contact Us</h2>
+    </div>
+    <div class="divider"></div>
+    <p>If you have any questions, concerns, or requests regarding this Privacy Policy or your personal data, please reach out to us:</p>
+
+    <div class="contact-card">
+      <h3>🎒 Knapsack Support Team</h3>
+      <p>We're here to help with any privacy-related questions. Expect a response within 48 hours.</p>
+      <a href="mailto:support@knapsack.io" class="contact-link">
+        ✉️ support@knapsack.io
+      </a>
+    </div>
+  </section>
+
+</main>
+
+<!-- ── Footer ── -->
+<footer>
+  <p>© 2026 <strong>Knapsack Smart Attendance</strong>. All rights reserved.</p>
+  <p style="margin-top:8px;">Built for <strong>Malla Reddy University (MRDU)</strong> · <a href="#information">Privacy Policy</a></p>
+</footer>
+
+</body>
+</html>

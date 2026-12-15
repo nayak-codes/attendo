@@ -6,14 +6,15 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  FlatList,
   Modal,
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { COLORS } from '../theme/colors';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import HeaderBar from '../components/HeaderBar';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   addTeacher,
   addStudent,
@@ -22,6 +23,15 @@ import {
   deleteUser,
   updateTeacherAssignments,
 } from '../firebase/adminService';
+import {
+  subscribeCollegeSessions,
+  getAttendanceBySessionId,
+} from '../firebase/attendanceService';
+import {
+  canEditAttendanceSession,
+  formatRemainingEditTime,
+  getSessionSubmittedAtMs,
+} from '../utils/attendancePolicy';
 
 const DEFAULT_SECTIONS = ['A', 'B', 'C', 'D'];
 const DEFAULT_SUBJECTS = [
@@ -36,57 +46,65 @@ const DEFAULT_SUBJECTS = [
 ];
 
 export default function AdminDashboardScreen({ onNavigate }) {
+  const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState('teachers'); // 'teachers' | 'students'
+  const { colors } = useTheme();
+  const [activeTab, setActiveTab] = useState('teachers');
   const [teachers, setTeachers] = useState([]);
   const [students, setStudents] = useState([]);
+  const [collegeSessions, setCollegeSessions] = useState([]);
+  const [loadingSessions, setLoadingSessions] = useState(true);
+  const [sessionSectionFilter, setSessionSectionFilter] = useState('ALL');
+  const [openingSessionId, setOpeningSessionId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
 
-  // Modal State
-  const [modalType, setModalType] = useState(null); // 'teacher' | 'student' | null
+  const [modalType, setModalType] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 
-  // Teacher Section & Subject Allocation State
   const [assignModalTeacher, setAssignModalTeacher] = useState(null);
   const [assignedSecs, setAssignedSecs] = useState([]);
   const [assignedSubjs, setAssignedSubjs] = useState([]);
   const [customSubjInput, setCustomSubjInput] = useState('');
 
-  // Teacher Form State
   const [tName, setTName] = useState('');
   const [tCollegeId, setTCollegeId] = useState('');
   const [tSubject, setTSubject] = useState('');
-  const [tDepartment, setTDepartment] = useState('CSE');
+  const [tDepartment] = useState('CSE');
   const [tPassword, setTPassword] = useState('teacher123');
-  const [tInitialSections, setTInitialSections] = useState(['A']);
-  const [tInitialSubjects, setTInitialSubjects] = useState(['Operating Systems']);
+  const [tInitialSections] = useState(['A']);
+  const [tInitialSubjects] = useState(['Operating Systems']);
 
-  // Student Form State
   const [sName, setSName] = useState('');
   const [sRollNo, setSRollNo] = useState('');
-  const [sDepartment, setSDepartment] = useState('CSE');
+  const [sDepartment] = useState('CSE');
   const [sSection, setSSection] = useState('A');
   const [sYear, setSYear] = useState('3rd Year');
   const [sPassword, setSPassword] = useState('student123');
 
-  const currentCollegeCode = user?.selectedCollegeCode || user?.collegeCode || 'VJIT';
+  const currentCollegeCode = user?.selectedCollegeCode || user?.collegeCode || '';
 
   useEffect(() => {
     setLoading(true);
-    const unsubTeachers = subscribeTeachers(data => {
+    setLoadingSessions(true);
+    const unsubTeachers = subscribeTeachers((data) => {
       setTeachers(data || []);
       setLoading(false);
     }, currentCollegeCode);
-    const unsubStudents = subscribeStudents(data => {
+    const unsubStudents = subscribeStudents((data) => {
       setStudents(data || []);
       setLoading(false);
     }, currentCollegeCode);
+    const unsubSessions = subscribeCollegeSessions(currentCollegeCode, (data) => {
+      setCollegeSessions(data || []);
+      setLoadingSessions(false);
+    });
 
     return () => {
       unsubTeachers();
       unsubStudents();
+      unsubSessions();
     };
   }, [currentCollegeCode]);
 
@@ -97,7 +115,7 @@ export default function AdminDashboardScreen({ onNavigate }) {
 
   const handleAddTeacherSubmit = async () => {
     if (!tName.trim() || !tCollegeId.trim() || !tSubject.trim()) {
-      Alert.alert('Validation Error', 'Please fill in Name, College ID, and Subject.');
+      Alert.alert('Missing Info', 'Enter Name, ID, and Subject.');
       return;
     }
     setIsSubmitting(true);
@@ -112,10 +130,9 @@ export default function AdminDashboardScreen({ onNavigate }) {
         assignedSections: tInitialSections,
         assignedSubjects: allSubjs,
       });
-      showToast(`✅ Teacher "${tName}" registered with assigned sections & subjects!`);
+      showToast(`Added ${tName}`);
     } catch (err) {
-      Alert.alert('Error', 'Failed to add teacher. Check your connection.');
-      console.warn('Firestore write warning:', err.message);
+      Alert.alert('Error', 'Failed to add faculty. Check connection.');
     }
     setModalType(null);
     setTName('');
@@ -125,7 +142,6 @@ export default function AdminDashboardScreen({ onNavigate }) {
     setIsSubmitting(false);
   };
 
-  // Section & Subject Assignment Modal Handlers
   const handleOpenAssignModal = (teacher) => {
     setAssignModalTeacher(teacher);
     setAssignedSecs(
@@ -141,20 +157,24 @@ export default function AdminDashboardScreen({ onNavigate }) {
   };
 
   const handleToggleAssignSection = (sec) => {
-    setAssignedSecs(prev =>
-      prev.includes(sec) ? (prev.length > 1 ? prev.filter(s => s !== sec) : prev) : [...prev, sec]
+    setAssignedSecs((prev) =>
+      prev.includes(sec) ? (prev.length > 1 ? prev.filter((s) => s !== sec) : prev) : [...prev, sec]
     );
   };
 
   const handleToggleAssignSubject = (subj) => {
-    setAssignedSubjs(prev =>
-      prev.includes(subj) ? (prev.length > 1 ? prev.filter(s => s !== subj) : prev) : [...prev, subj]
+    setAssignedSubjs((prev) =>
+      prev.includes(subj)
+        ? prev.length > 1
+          ? prev.filter((s) => s !== subj)
+          : prev
+        : [...prev, subj]
     );
   };
 
   const handleAddCustomSubject = () => {
     if (customSubjInput.trim() && !assignedSubjs.includes(customSubjInput.trim())) {
-      setAssignedSubjs(prev => [...prev, customSubjInput.trim()]);
+      setAssignedSubjs((prev) => [...prev, customSubjInput.trim()]);
       setCustomSubjInput('');
     }
   };
@@ -164,18 +184,17 @@ export default function AdminDashboardScreen({ onNavigate }) {
     setIsSubmitting(true);
     try {
       await updateTeacherAssignments(assignModalTeacher.id, assignedSecs, assignedSubjs);
-      showToast(`🎯 Updated allocation for ${assignModalTeacher.name}!`);
+      showToast(`Updated ${assignModalTeacher.name}`);
       setAssignModalTeacher(null);
     } catch (err) {
-      Alert.alert('Error', 'Failed to update section/subject allocation.');
-      console.warn('Firestore update warning:', err.message);
+      Alert.alert('Error', 'Failed to update allocation.');
     }
     setIsSubmitting(false);
   };
 
   const handleAddStudentSubmit = async () => {
     if (!sName.trim() || !sRollNo.trim()) {
-      Alert.alert('Validation Error', 'Please fill in Student Name and Roll Number.');
+      Alert.alert('Missing Info', 'Enter Student Name and Roll Number.');
       return;
     }
     setIsSubmitting(true);
@@ -188,10 +207,9 @@ export default function AdminDashboardScreen({ onNavigate }) {
         year: sYear,
         password: sPassword || 'student123',
       });
-      showToast(`✅ Student "${sName}" added successfully!`);
+      showToast(`Added ${sName}`);
     } catch (err) {
-      Alert.alert('Error', 'Failed to add student. Check your connection.');
-      console.warn('Firestore write warning:', err.message);
+      Alert.alert('Error', 'Failed to add student. Check connection.');
     }
     setModalType(null);
     setSName('');
@@ -201,397 +219,657 @@ export default function AdminDashboardScreen({ onNavigate }) {
   };
 
   const handleDelete = (userId, name) => {
-    Alert.alert(
-      'Confirm Delete',
-      `Are you sure you want to remove "${name}" from the system?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await deleteUser(userId);
-            showToast(`🗑️ Removed ${name}`);
-          },
+    Alert.alert('Remove User', `Remove "${name}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          await deleteUser(userId);
+          showToast(`Removed ${name}`);
         },
-      ]
-    );
+      },
+    ]);
   };
 
   const filteredTeachers = teachers.filter(
-    t =>
+    (t) =>
       (t.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (t.collegeId || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (t.subject || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const filteredStudents = students.filter(
-    s =>
+    (s) =>
       (s.name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (s.rollNo || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       (s.department || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const sessionSectionOptions = Array.from(
+    new Set([
+      'ALL',
+      ...DEFAULT_SECTIONS,
+      ...collegeSessions
+        .map((s) => String(s.section || '').replace(/.*-/, '').toUpperCase().trim())
+        .filter(Boolean),
+    ])
+  );
+
+  const filteredSessions = collegeSessions.filter((sess) => {
+    const q = searchQuery.toLowerCase().trim();
+    const secNorm = String(sess.section || '').replace(/.*-/, '').toUpperCase().trim();
+    const matchesSec =
+      sessionSectionFilter === 'ALL' || secNorm === sessionSectionFilter;
+    if (!matchesSec) return false;
+    if (!q) return true;
+    return (
+      (sess.subject || '').toLowerCase().includes(q) ||
+      (sess.teacherName || '').toLowerCase().includes(q) ||
+      (sess.date || '').toLowerCase().includes(q) ||
+      secNorm.toLowerCase().includes(q)
+    );
+  });
+
+  const handleAdminEditSession = async (sess) => {
+    if (!sess) return;
+    setOpeningSessionId(sess.id);
+    try {
+      let attendanceList =
+        Array.isArray(sess.students) && sess.students.length > 0
+          ? sess.students
+          : Array.isArray(sess.attendance) && sess.attendance.length > 0
+          ? sess.attendance
+          : [];
+
+      if (attendanceList.length === 0 && sess.id) {
+        attendanceList = await getAttendanceBySessionId(sess.id);
+      }
+
+      const existingAttMap = {};
+      attendanceList.forEach((rec) => {
+        const sId = rec.studentId || rec.id;
+        if (sId) existingAttMap[sId] = rec.status;
+        if (rec.rollNo) existingAttMap[rec.rollNo] = rec.status;
+      });
+
+      const submittedAtMs = getSessionSubmittedAtMs(sess);
+      onNavigate('Attendance', {
+        subject: sess.subject || 'Session',
+        section: String(sess.section || 'A').replace(/.*-/, '').trim() || 'A',
+        year: sess.year || '3rd Year',
+        department: sess.department || 'CSE',
+        collegeCode: sess.collegeCode || currentCollegeCode,
+        session: sess.session || sess.time || '',
+        date: sess.date || '',
+        existingSessionId: sess.id,
+        existingAttendance: existingAttMap,
+        attendanceList,
+        firstSubmittedAtMs: submittedAtMs,
+        submittedAtMs,
+        submittedAt: sess.submittedAt || null,
+        teacherId: sess.teacherId,
+        teacherName: sess.teacherName,
+        editedByRole: 'admin',
+        editedByName: user?.name || 'Admin',
+        isEdit: true,
+      });
+    } catch (err) {
+      Alert.alert('Error', 'Unable to open this attendance record. Please try again.');
+    } finally {
+      setOpeningSessionId(null);
+    }
+  };
+
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.bgPrimary }]}>
       <HeaderBar
-        title="Admin Portal"
-        subtitle="Manage College Roster"
-        rightElement={
-          <TouchableOpacity style={styles.logoutBtn} onPress={() => { logout(); onNavigate('Login'); }}>
-            <Text style={styles.logoutText}>Logout 🚪</Text>
-          </TouchableOpacity>
-        }
+        subtitle="Admin"
+        onLogout={() => {
+          logout();
+          onNavigate('Login');
+        }}
       />
 
       {toastMessage ? (
-        <View style={styles.toastBanner}>
+        <View style={[styles.toastBanner, { backgroundColor: colors.present }]}>
           <Text style={styles.toastText}>{toastMessage}</Text>
         </View>
       ) : null}
 
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Welcome Card */}
-        <View style={styles.welcomeCard}>
-          <View style={styles.welcomeLeft}>
-            <Text style={styles.adminBadge}>👑 SYSTEM ADMIN</Text>
-            <Text style={styles.welcomeTitle}>{user?.name || 'Administrator'}</Text>
-            <Text style={styles.welcomeSub}>Control panel for Teachers & Student registrations</Text>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 24, 40) },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={[styles.card, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}>
+          <Text style={[styles.welcomeTitle, { color: colors.textPrimary }]}>
+            {user?.name || 'College Admin'}
+          </Text>
+          <View style={[styles.statsRow, { borderTopColor: colors.borderSubtle }]}>
+            <View style={styles.statCol}>
+              <Text style={[styles.statValue, { color: colors.accentBlue }]}>{teachers.length}</Text>
+              <Text style={[styles.statLabel, { color: colors.textMuted }]}>Faculty</Text>
+            </View>
+            <View style={[styles.vDivider, { backgroundColor: colors.borderSubtle }]} />
+            <View style={styles.statCol}>
+              <Text style={[styles.statValue, { color: colors.accentPurple }]}>{students.length}</Text>
+              <Text style={[styles.statLabel, { color: colors.textMuted }]}>Students</Text>
+            </View>
+            <View style={[styles.vDivider, { backgroundColor: colors.borderSubtle }]} />
+            <View style={styles.statCol}>
+              <Text style={[styles.statValue, { color: colors.present }]}>{collegeSessions.length}</Text>
+              <Text style={[styles.statLabel, { color: colors.textMuted }]}>Sessions</Text>
+            </View>
           </View>
         </View>
 
-        {/* Quick Stats Grid */}
-        <View style={styles.statsGrid}>
-          <View style={styles.statCard}>
-            <Text style={styles.statEmoji}>👨‍🏫</Text>
-            <Text style={styles.statValue}>{teachers.length}</Text>
-            <Text style={styles.statLabel}>Total Teachers</Text>
-          </View>
-
-          <View style={styles.statCard}>
-            <Text style={styles.statEmoji}>👨‍🎓</Text>
-            <Text style={styles.statValue}>{students.length}</Text>
-            <Text style={styles.statLabel}>Total Students</Text>
-          </View>
-
-          <View style={styles.statCard}>
-            <Text style={styles.statEmoji}>🏢</Text>
-            <Text style={styles.statValue}>4</Text>
-            <Text style={styles.statLabel}>Departments</Text>
-          </View>
-        </View>
-
-        {/* Action Buttons */}
         <View style={styles.actionRow}>
           <TouchableOpacity
-            style={[styles.addBtn, { backgroundColor: COLORS.accentBlue }]}
+            style={[styles.addBtn, { backgroundColor: colors.accentBlue }]}
             onPress={() => setModalType('teacher')}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
           >
-            <Text style={styles.addBtnIcon}>➕</Text>
-            <Text style={styles.addBtnText}>Add Teacher</Text>
+            <Ionicons name="add" size={18} color="#FFFFFF" />
+            <Text style={styles.addBtnText}>Add Faculty</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.addBtn, { backgroundColor: COLORS.accentPurple || '#8B5CF6' }]}
+            style={[styles.addBtn, { backgroundColor: colors.accentPurple }]}
             onPress={() => setModalType('student')}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
           >
-            <Text style={styles.addBtnIcon}>➕</Text>
+            <Ionicons name="add" size={18} color="#FFFFFF" />
             <Text style={styles.addBtnText}>Add Student</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Search Bar & Tab Toggle */}
-        <View style={styles.sectionHeader}>
-          <View style={styles.tabContainer}>
-            <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'teachers' && styles.tabBtnActive]}
-              onPress={() => setActiveTab('teachers')}
+        <View
+          style={[
+            styles.tabContainer,
+            { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+          ]}
+        >
+          <TouchableOpacity
+            style={[
+              styles.tabBtn,
+              activeTab === 'teachers' && { backgroundColor: colors.accentBlue },
+            ]}
+            onPress={() => setActiveTab('teachers')}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                { color: activeTab === 'teachers' ? '#FFFFFF' : colors.textSecondary },
+              ]}
             >
-              <Text style={[styles.tabText, activeTab === 'teachers' && styles.tabTextActive]}>
-                Teachers ({teachers.length})
-              </Text>
-            </TouchableOpacity>
+              Faculty ({teachers.length})
+            </Text>
+          </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.tabBtn, activeTab === 'students' && styles.tabBtnActive]}
-              onPress={() => setActiveTab('students')}
+          <TouchableOpacity
+            style={[
+              styles.tabBtn,
+              activeTab === 'students' && { backgroundColor: colors.accentBlue },
+            ]}
+            onPress={() => setActiveTab('students')}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                { color: activeTab === 'students' ? '#FFFFFF' : colors.textSecondary },
+              ]}
             >
-              <Text style={[styles.tabText, activeTab === 'students' && styles.tabTextActive]}>
-                Students ({students.length})
-              </Text>
-            </TouchableOpacity>
-          </View>
+              Students ({students.length})
+            </Text>
+          </TouchableOpacity>
 
-          <View style={styles.searchBox}>
-            <Text style={styles.searchIcon}>🔍</Text>
-            <TextInput
-              style={styles.searchInput}
-              placeholder={`Search ${activeTab}...`}
-              placeholderTextColor={COLORS.textMuted}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
-          </View>
+          <TouchableOpacity
+            style={[
+              styles.tabBtn,
+              activeTab === 'attendance' && { backgroundColor: colors.accentBlue },
+            ]}
+            onPress={() => setActiveTab('attendance')}
+          >
+            <Text
+              style={[
+                styles.tabText,
+                { color: activeTab === 'attendance' ? '#FFFFFF' : colors.textSecondary },
+              ]}
+            >
+              Attendance ({collegeSessions.length})
+            </Text>
+          </TouchableOpacity>
         </View>
 
-        {/* List Content */}
-        {activeTab === 'teachers' ? (
-          filteredTeachers.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>No teachers found</Text>
-            </View>
-          ) : (
-            filteredTeachers.map(item => {
-              const itemSecs = item.assignedSections && item.assignedSections.length > 0
-                ? item.assignedSections
-                : ['A'];
-              const itemSubjs = item.assignedSubjects && item.assignedSubjects.length > 0
-                ? item.assignedSubjects
-                : [item.subject || 'Operating Systems'];
-              return (
-                <View key={item.id} style={[styles.userCard, { flexDirection: 'column', alignItems: 'stretch' }]}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                    <View style={styles.avatarCircle}>
-                      <Text style={styles.avatarText}>{item.name ? item.name[0] : 'T'}</Text>
+        <View
+          style={[
+            styles.searchBox,
+            { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+          ]}
+        >
+          <Ionicons name="search-outline" size={16} color={colors.textMuted} />
+          <TextInput
+            style={[styles.searchInput, { color: colors.textPrimary }]}
+            placeholder={
+              activeTab === 'teachers'
+                ? 'Search faculty...'
+                : activeTab === 'students'
+                ? 'Search students...'
+                : 'Search subject, faculty, date...'
+            }
+            placeholderTextColor={colors.textMuted}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+          />
+        </View>
+
+        {activeTab === 'attendance' ? (
+          <>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+            >
+              {sessionSectionOptions.map((sec) => {
+                const selected = sessionSectionFilter === sec;
+                return (
+                  <TouchableOpacity
+                    key={sec}
+                    onPress={() => setSessionSectionFilter(sec)}
+                    style={[
+                      styles.chipBtn,
+                      {
+                        backgroundColor: selected ? colors.accentBlue : colors.bgCard,
+                        borderColor: selected ? colors.accentBlue : colors.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: selected ? '#FFFFFF' : colors.textSecondary,
+                      }}
+                    >
+                      {sec === 'ALL' ? 'All Sections' : `Sec ${sec}`}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {loadingSessions ? (
+              <View style={styles.loadingWrap}>
+                <ActivityIndicator size="large" color={colors.accentBlue} />
+              </View>
+            ) : filteredSessions.length === 0 ? (
+              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                No attendance sessions recorded yet
+              </Text>
+            ) : (
+              filteredSessions.map((sess) => {
+                const presentCount =
+                  sess.presentCount ??
+                  (sess.students?.filter((s) => s.status === 'present').length || 0);
+                const totalCount = sess.totalCount ?? sess.students?.length ?? 0;
+                const absentCount = Math.max(0, totalCount - presentCount);
+                const pct = totalCount > 0 ? Math.round((presentCount / totalCount) * 100) : 0;
+                const teacherWindow = canEditAttendanceSession({
+                  session: sess,
+                  role: 'teacher',
+                });
+                const isOpening = openingSessionId === sess.id;
+
+                return (
+                  <View
+                    key={sess.id}
+                    style={[
+                      styles.userCard,
+                      { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+                    ]}
+                  >
+                    <View style={styles.userCardTop}>
+                      <View style={{ flex: 1 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <View style={[styles.secTag, { backgroundColor: colors.accentBlueGlow }]}>
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: colors.accentBlue }}>
+                              Sec {String(sess.section || 'A').replace(/.*-/, '')}
+                            </Text>
+                          </View>
+                          <Text style={[styles.userName, { color: colors.textPrimary }]}>
+                            {sess.subject || 'Session'}
+                          </Text>
+                        </View>
+                        <Text style={[styles.userSub, { color: colors.textMuted, marginTop: 4 }]}>
+                          {sess.date || '—'} • {sess.session || sess.time || '—'} • {sess.teacherName || 'Faculty'}
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.ratePill,
+                          {
+                            backgroundColor:
+                              pct >= 75 ? colors.presentBg : colors.absentBg,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '800',
+                            color: pct >= 75 ? colors.present : colors.absent,
+                          }}
+                        >
+                          {pct}%
+                        </Text>
+                      </View>
                     </View>
-                    <View style={styles.userInfo}>
-                      <Text style={styles.userName}>{item.name}</Text>
-                      <Text style={styles.userSub}>
-                        ID: {item.collegeId} | Dept: {item.department || 'CSE'}
+
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        marginTop: 10,
+                        paddingTop: 10,
+                        borderTopWidth: 1,
+                        borderTopColor: colors.borderSubtle,
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.present }}>
+                          {presentCount}P
+                        </Text>
+                        <Text style={{ fontSize: 12, color: colors.textMuted }}>•</Text>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.absent }}>
+                          {absentCount}A
+                        </Text>
+                        <View
+                          style={[
+                            styles.lockMetaPill,
+                            {
+                              backgroundColor: teacherWindow.allowed
+                                ? colors.presentBg
+                                : colors.bgGlass,
+                              borderColor: colors.borderSubtle,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name={teacherWindow.allowed ? 'time-outline' : 'lock-closed-outline'}
+                            size={11}
+                            color={teacherWindow.allowed ? colors.present : colors.textMuted}
+                          />
+                          <Text
+                            style={{
+                              fontSize: 10,
+                              fontWeight: '700',
+                              color: teacherWindow.allowed ? colors.present : colors.textMuted,
+                            }}
+                          >
+                            {teacherWindow.allowed
+                              ? `Faculty: ${formatRemainingEditTime(teacherWindow.remainingMs)}`
+                              : 'Faculty Locked (10h+)'}
+                          </Text>
+                        </View>
+                        {sess.lastEditedByRole === 'admin' && (
+                          <Text style={{ fontSize: 10, fontWeight: '700', color: colors.accentPurple }}>
+                            • Admin Edited
+                          </Text>
+                        )}
+                      </View>
+
+                      <TouchableOpacity
+                        style={[styles.adminEditBtn, { backgroundColor: colors.accentBlue }]}
+                        onPress={() => handleAdminEditSession(sess)}
+                        disabled={isOpening}
+                        activeOpacity={0.85}
+                      >
+                        {isOpening ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <>
+                            <Ionicons name="create-outline" size={14} color="#FFFFFF" />
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>
+                              Edit
+                            </Text>
+                          </>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })
+            )}
+          </>
+        ) : loading ? (
+          <View style={styles.loadingWrap}>
+            <ActivityIndicator size="large" color={colors.accentBlue} />
+          </View>
+        ) : activeTab === 'teachers' ? (
+          filteredTeachers.length === 0 ? (
+            <Text style={[styles.emptyText, { color: colors.textMuted }]}>No faculty found</Text>
+          ) : (
+            filteredTeachers.map((item) => {
+              const itemSecs =
+                item.assignedSections && item.assignedSections.length > 0
+                  ? item.assignedSections
+                  : ['A'];
+              const itemSubjs =
+                item.assignedSubjects && item.assignedSubjects.length > 0
+                  ? item.assignedSubjects
+                  : [item.subject || 'Operating Systems'];
+
+              return (
+                <View
+                  key={item.id}
+                  style={[
+                    styles.userCard,
+                    { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+                  ]}
+                >
+                  <View style={styles.userCardTop}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.userName, { color: colors.textPrimary }]}>{item.name}</Text>
+                      <Text style={[styles.userSub, { color: colors.textMuted }]}>
+                        {item.collegeId} • {item.department || 'CSE'}
                       </Text>
                     </View>
                     <TouchableOpacity
-                      style={styles.deleteBtn}
+                      style={[styles.iconActionBtn, { backgroundColor: colors.accentBlueGlow }]}
+                      onPress={() => handleOpenAssignModal(item)}
+                    >
+                      <Ionicons name="options-outline" size={16} color={colors.accentBlue} />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.iconActionBtn, { backgroundColor: colors.absentBg }]}
                       onPress={() => handleDelete(item.id, item.name)}
                     >
-                      <Text style={styles.deleteText}>🗑️</Text>
+                      <Ionicons name="trash-outline" size={16} color={colors.absent} />
                     </TouchableOpacity>
                   </View>
 
-                  {/* Section & Subject Badges & Edit Button */}
-                  <View style={{ marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)' }}>
-                    <Text style={{ fontSize: 10, color: COLORS.textMuted, fontWeight: '700', marginBottom: 6, letterSpacing: 0.5 }}>
-                      ASSIGNED SECTIONS & SUBJECTS:
-                    </Text>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                      {itemSecs.map(sec => (
-                        <View key={sec} style={{ backgroundColor: 'rgba(59, 130, 246, 0.15)', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(59, 130, 246, 0.4)' }}>
-                          <Text style={{ fontSize: 11, color: '#60A5FA', fontWeight: 'bold' }}>Sec {sec}</Text>
-                        </View>
-                      ))}
-                      {itemSubjs.map(subj => (
-                        <View key={subj} style={{ backgroundColor: 'rgba(168, 85, 247, 0.15)', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(168, 85, 247, 0.4)' }}>
-                          <Text style={{ fontSize: 11, color: '#C084FC', fontWeight: 'bold' }}>📚 {subj}</Text>
-                        </View>
-                      ))}
-                    </View>
-
-                    <TouchableOpacity
-                      style={styles.assignBtn}
-                      onPress={() => handleOpenAssignModal(item)}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={styles.assignBtnText}>⚙️ Assign Sections & Subjects</Text>
-                    </TouchableOpacity>
-                  </View>
+                  <Text style={[styles.allocText, { color: colors.textSecondary }]}>
+                    Sec {itemSecs.join(', ')} • {itemSubjs.join(', ')}
+                  </Text>
                 </View>
               );
             })
           )
+        ) : filteredStudents.length === 0 ? (
+          <Text style={[styles.emptyText, { color: colors.textMuted }]}>No students found</Text>
         ) : (
-          filteredStudents.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyText}>No students found</Text>
-            </View>
-          ) : (
-            filteredStudents.map(item => (
-              <View key={item.id} style={styles.userCard}>
-                <View style={[styles.avatarCircle, { backgroundColor: '#8B5CF6' }]}>
-                  <Text style={styles.avatarText}>{item.name ? item.name[0] : 'S'}</Text>
-                </View>
-                <View style={styles.userInfo}>
-                  <Text style={styles.userName}>{item.name}</Text>
-                  <Text style={styles.userSub}>
-                    Roll: {item.rollNo || item.collegeId} | Sec: {item.section || 'A'}
-                  </Text>
-                  <Text style={styles.userDetail}>
-                    Dept: {item.department || 'CSE'} | Year: {item.year || '3rd'}
+          filteredStudents.map((item) => (
+            <View
+              key={item.id}
+              style={[
+                styles.userCard,
+                { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+              ]}
+            >
+              <View style={styles.userCardTop}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.userName, { color: colors.textPrimary }]}>{item.name}</Text>
+                  <Text style={[styles.userSub, { color: colors.textMuted }]}>
+                    {item.rollNo || item.collegeId} • {item.department || 'CSE'} • Sec{' '}
+                    {item.section || 'A'}
                   </Text>
                 </View>
                 <TouchableOpacity
-                  style={styles.deleteBtn}
+                  style={[styles.iconActionBtn, { backgroundColor: colors.absentBg }]}
                   onPress={() => handleDelete(item.id, item.name)}
                 >
-                  <Text style={styles.deleteText}>🗑️</Text>
+                  <Ionicons name="trash-outline" size={16} color={colors.absent} />
                 </TouchableOpacity>
               </View>
-            ))
-          )
+            </View>
+          ))
         )}
       </ScrollView>
 
       {/* ADD TEACHER MODAL */}
       <Modal visible={modalType === 'teacher'} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>👨‍🏫 Add New Teacher</Text>
-            <Text style={styles.modalSub}>Register faculty credentials in database</Text>
+        <View style={[styles.modalOverlay, { backgroundColor: colors.overlayBackdrop }]}>
+          <ScrollView contentContainerStyle={styles.modalScrollWrap} keyboardShouldPersistTaps="handled">
+            <View style={[styles.modalCard, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Add Faculty</Text>
 
-            <Text style={styles.fieldLabel}>Full Name</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. Dr. Ramesh Kumar"
-              placeholderTextColor={COLORS.textMuted}
-              value={tName}
-              onChangeText={setTName}
-            />
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Name</Text>
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                placeholder="Dr. Ramesh Kumar"
+                placeholderTextColor={colors.textMuted}
+                value={tName}
+                onChangeText={setTName}
+              />
 
-            <Text style={styles.fieldLabel}>College ID</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. VJIT-T-003"
-              placeholderTextColor={COLORS.textMuted}
-              value={tCollegeId}
-              onChangeText={setTCollegeId}
-            />
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Faculty ID</Text>
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                placeholder={`${currentCollegeCode}-T-003`}
+                placeholderTextColor={colors.textMuted}
+                value={tCollegeId}
+                onChangeText={setTCollegeId}
+              />
 
-            <Text style={styles.fieldLabel}>Assigned Subject</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. Operating Systems"
-              placeholderTextColor={COLORS.textMuted}
-              value={tSubject}
-              onChangeText={setTSubject}
-            />
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Subject</Text>
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                placeholder="Operating Systems"
+                placeholderTextColor={colors.textMuted}
+                value={tSubject}
+                onChangeText={setTSubject}
+              />
 
-            <Text style={styles.fieldLabel}>Password</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Default: teacher123"
-              placeholderTextColor={COLORS.textMuted}
-              value={tPassword}
-              onChangeText={setTPassword}
-            />
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Password</Text>
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                placeholder="teacher123"
+                placeholderTextColor={colors.textMuted}
+                value={tPassword}
+                onChangeText={setTPassword}
+              />
 
-            <View style={styles.modalBtnRow}>
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={() => setModalType(null)}
-              >
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.saveBtn, { backgroundColor: COLORS.accentBlue }]}
-                onPress={handleAddTeacherSubmit}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <ActivityIndicator color="#FFF" />
-                ) : (
-                  <Text style={styles.saveBtnText}>Save Teacher</Text>
-                )}
-              </TouchableOpacity>
+              <View style={styles.modalBtnRow}>
+                <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.bgGlass }]} onPress={() => setModalType(null)}>
+                  <Text style={[styles.cancelBtnText, { color: colors.textSecondary }]}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.saveBtn, { backgroundColor: colors.accentBlue }]} onPress={handleAddTeacherSubmit} disabled={isSubmitting}>
+                  {isSubmitting ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveBtnText}>Save</Text>}
+                </TouchableOpacity>
+              </View>
             </View>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 
       {/* ADD STUDENT MODAL */}
       <Modal visible={modalType === 'student'} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>👨‍🎓 Add New Student</Text>
-            <Text style={styles.modalSub}>Register student to college roster</Text>
+        <View style={[styles.modalOverlay, { backgroundColor: colors.overlayBackdrop }]}>
+          <ScrollView contentContainerStyle={styles.modalScrollWrap} keyboardShouldPersistTaps="handled">
+            <View style={[styles.modalCard, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Add Student</Text>
 
-            <Text style={styles.fieldLabel}>Full Name</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. Vikram Rao"
-              placeholderTextColor={COLORS.textMuted}
-              value={sName}
-              onChangeText={setSName}
-            />
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Name</Text>
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                placeholder="Vikram Rao"
+                placeholderTextColor={colors.textMuted}
+                value={sName}
+                onChangeText={setSName}
+              />
 
-            <Text style={styles.fieldLabel}>Roll Number / ID</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. CE21021"
-              placeholderTextColor={COLORS.textMuted}
-              value={sRollNo}
-              onChangeText={setSRollNo}
-            />
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Roll Number</Text>
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                placeholder={`${currentCollegeCode}2105`}
+                placeholderTextColor={colors.textMuted}
+                value={sRollNo}
+                onChangeText={setSRollNo}
+              />
 
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>Section</Text>
-                <TextInput
-                  style={styles.modalInput}
-                  placeholder="e.g. A"
-                  placeholderTextColor={COLORS.textMuted}
-                  value={sSection}
-                  onChangeText={setSSection}
-                />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Section</Text>
+                  <TextInput
+                    style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                    placeholder="A"
+                    placeholderTextColor={colors.textMuted}
+                    value={sSection}
+                    onChangeText={setSSection}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Year</Text>
+                  <TextInput
+                    style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                    placeholder="3rd Year"
+                    placeholderTextColor={colors.textMuted}
+                    value={sYear}
+                    onChangeText={setSYear}
+                  />
+                </View>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>Year</Text>
-                <TextInput
-                  style={styles.modalInput}
-                  placeholder="3rd Year"
-                  placeholderTextColor={COLORS.textMuted}
-                  value={sYear}
-                  onChangeText={setSYear}
-                />
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Password</Text>
+              <TextInput
+                style={[styles.modalInput, { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                placeholder="student123"
+                placeholderTextColor={colors.textMuted}
+                value={sPassword}
+                onChangeText={setSPassword}
+              />
+
+              <View style={styles.modalBtnRow}>
+                <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.bgGlass }]} onPress={() => setModalType(null)}>
+                  <Text style={[styles.cancelBtnText, { color: colors.textSecondary }]}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.saveBtn, { backgroundColor: colors.accentPurple }]} onPress={handleAddStudentSubmit} disabled={isSubmitting}>
+                  {isSubmitting ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveBtnText}>Save</Text>}
+                </TouchableOpacity>
               </View>
             </View>
-
-            <Text style={styles.fieldLabel}>Password</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Default: student123"
-              placeholderTextColor={COLORS.textMuted}
-              value={sPassword}
-              onChangeText={setSPassword}
-            />
-
-            <View style={styles.modalBtnRow}>
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={() => setModalType(null)}
-              >
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.saveBtn, { backgroundColor: COLORS.accentPurple || '#8B5CF6' }]}
-                onPress={handleAddStudentSubmit}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <ActivityIndicator color="#FFF" />
-                ) : (
-                  <Text style={styles.saveBtnText}>Save Student</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 
       {/* ALLOCATE SECTION & SUBJECT MODAL */}
       <Modal visible={!!assignModalTeacher} animationType="slide" transparent>
-        <View style={styles.modalOverlay}>
-          <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
-            <View style={styles.modalCard}>
-              <Text style={styles.modalTitle}>⚙️ Assign Sections & Subjects</Text>
-              <Text style={styles.modalSub}>
-                Faculty: <Text style={{ color: COLORS.accentBlue, fontWeight: 'bold' }}>{assignModalTeacher?.name}</Text> ({assignModalTeacher?.collegeId})
+        <View style={[styles.modalOverlay, { backgroundColor: colors.overlayBackdrop }]}>
+          <ScrollView contentContainerStyle={styles.modalScrollWrap} keyboardShouldPersistTaps="handled">
+            <View style={[styles.modalCard, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+                {assignModalTeacher?.name}
               </Text>
 
-              {/* Section Selector */}
-              <Text style={styles.fieldLabel}>Select Allowed Sections:</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-                {DEFAULT_SECTIONS.map(sec => {
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Sections</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                {DEFAULT_SECTIONS.map((sec) => {
                   const selected = assignedSecs.includes(sec);
                   return (
                     <TouchableOpacity
@@ -599,21 +877,23 @@ export default function AdminDashboardScreen({ onNavigate }) {
                       onPress={() => handleToggleAssignSection(sec)}
                       style={[
                         styles.chipBtn,
-                        selected && styles.chipBtnSelected
+                        {
+                          backgroundColor: selected ? colors.accentBlue : colors.bgGlass,
+                          borderColor: selected ? colors.accentBlue : colors.borderSubtle,
+                        },
                       ]}
                     >
-                      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
-                        {selected ? '✓ Section ' : 'Section '}{sec}
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: selected ? '#FFF' : colors.textSecondary }}>
+                        Sec {sec}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
 
-              {/* Subject Selector */}
-              <Text style={styles.fieldLabel}>Select Assigned Subjects:</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-                {DEFAULT_SUBJECTS.map(subj => {
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>Subjects</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                {DEFAULT_SUBJECTS.map((subj) => {
                   const selected = assignedSubjs.includes(subj);
                   return (
                     <TouchableOpacity
@@ -621,63 +901,42 @@ export default function AdminDashboardScreen({ onNavigate }) {
                       onPress={() => handleToggleAssignSubject(subj)}
                       style={[
                         styles.chipBtn,
-                        selected && styles.chipBtnSelectedSubject
+                        {
+                          backgroundColor: selected ? colors.accentPurple : colors.bgGlass,
+                          borderColor: selected ? colors.accentPurple : colors.borderSubtle,
+                        },
                       ]}
                     >
-                      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
-                        {selected ? '✓ ' : '+ '}{subj}
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: selected ? '#FFF' : colors.textSecondary }}>
+                        {subj}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
 
-              {/* Custom Subject Input */}
-              <Text style={styles.fieldLabel}>Add Custom Subject:</Text>
-              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
                 <TextInput
-                  style={[styles.modalInput, { flex: 1, marginBottom: 0 }]}
-                  placeholder="e.g. Artificial Intelligence"
-                  placeholderTextColor={COLORS.textMuted}
+                  style={[styles.modalInput, { flex: 1, backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle, color: colors.textPrimary }]}
+                  placeholder="Custom subject"
+                  placeholderTextColor={colors.textMuted}
                   value={customSubjInput}
                   onChangeText={setCustomSubjInput}
                 />
                 <TouchableOpacity
-                  style={{ backgroundColor: COLORS.accentBlue, paddingHorizontal: 14, borderRadius: 10, justifyContent: 'center' }}
+                  style={{ backgroundColor: colors.accentBlue, paddingHorizontal: 14, borderRadius: 10, justifyContent: 'center' }}
                   onPress={handleAddCustomSubject}
                 >
-                  <Text style={{ color: '#FFF', fontWeight: 'bold' }}>Add</Text>
+                  <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 12 }}>Add</Text>
                 </TouchableOpacity>
-              </View>
-
-              {/* Current Selection summary */}
-              <View style={{ backgroundColor: 'rgba(255,255,255,0.04)', padding: 10, borderRadius: 10, borderWidth: 1, borderColor: COLORS.borderSubtle }}>
-                <Text style={{ fontSize: 10, color: COLORS.textMuted, fontWeight: 'bold', letterSpacing: 0.5 }}>CURRENT SELECTION:</Text>
-                <Text style={{ fontSize: 12, color: COLORS.textPrimary, marginTop: 3 }}>
-                  <Text style={{ fontWeight: 'bold', color: '#60A5FA' }}>Sections:</Text> {assignedSecs.join(', ')}
-                </Text>
-                <Text style={{ fontSize: 12, color: COLORS.textPrimary, marginTop: 2 }}>
-                  <Text style={{ fontWeight: 'bold', color: '#C084FC' }}>Subjects:</Text> {assignedSubjs.join(', ')}
-                </Text>
               </View>
 
               <View style={styles.modalBtnRow}>
-                <TouchableOpacity
-                  style={styles.cancelBtn}
-                  onPress={() => setAssignModalTeacher(null)}
-                >
-                  <Text style={styles.cancelBtnText}>Cancel</Text>
+                <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.bgGlass }]} onPress={() => setAssignModalTeacher(null)}>
+                  <Text style={[styles.cancelBtnText, { color: colors.textSecondary }]}>Cancel</Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.saveBtn, { backgroundColor: COLORS.accentGreen || '#10B981' }]}
-                  onPress={handleSaveAssignmentsSubmit}
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting ? (
-                    <ActivityIndicator color="#FFF" />
-                  ) : (
-                    <Text style={styles.saveBtnText}>Save Allocation</Text>
-                  )}
+                <TouchableOpacity style={[styles.saveBtn, { backgroundColor: colors.present }]} onPress={handleSaveAssignmentsSubmit} disabled={isSubmitting}>
+                  {isSubmitting ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveBtnText}>Save</Text>}
                 </TouchableOpacity>
               </View>
             </View>
@@ -689,316 +948,84 @@ export default function AdminDashboardScreen({ onNavigate }) {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.bgPrimary,
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  logoutBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: COLORS.bgGlass,
-  },
-  logoutText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  toastBanner: {
-    backgroundColor: COLORS.accentGreen,
-    padding: 12,
-    alignItems: 'center',
-  },
-  toastText: {
-    color: '#FFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  welcomeCard: {
-    backgroundColor: COLORS.bgCard,
-    borderRadius: 20,
-    padding: 20,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-  },
-  adminBadge: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: COLORS.accentBlue,
-    letterSpacing: 1,
-    marginBottom: 4,
-  },
-  welcomeTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  welcomeSub: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 4,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 16,
-  },
-  statCard: {
-    flex: 1,
-    backgroundColor: COLORS.bgCard,
-    borderRadius: 16,
-    padding: 14,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-  },
-  statEmoji: {
-    fontSize: 20,
-    marginBottom: 4,
-  },
-  statValue: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  statLabel: {
-    fontSize: 10,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 20,
-  },
+  container: { flex: 1 },
+  scrollContent: { padding: 16, gap: 12 },
+  toastBanner: { paddingVertical: 10, paddingHorizontal: 16, alignItems: 'center' },
+  toastText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
+
+  card: { borderRadius: 16, padding: 16, borderWidth: 1 },
+  welcomeTitle: { fontSize: 19, fontWeight: '800' },
+  statsRow: { flexDirection: 'row', alignItems: 'center', marginTop: 14, paddingTop: 14, borderTopWidth: 1 },
+  statCol: { flex: 1, alignItems: 'center' },
+  statValue: { fontSize: 19, fontWeight: '800' },
+  statLabel: { fontSize: 11, marginTop: 2 },
+  vDivider: { width: 1, height: 24 },
+
+  actionRow: { flexDirection: 'row', gap: 10 },
   addBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 14,
-    gap: 8,
-  },
-  addBtnIcon: {
-    fontSize: 16,
-  },
-  addBtnText: {
-    color: '#FFF',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  sectionHeader: {
-    marginBottom: 16,
-  },
-  tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.bgCard,
+    gap: 6,
+    paddingVertical: 12,
     borderRadius: 12,
-    padding: 4,
-    marginBottom: 12,
   },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderRadius: 10,
-  },
-  tabBtnActive: {
-    backgroundColor: COLORS.accentBlueGlow,
-  },
-  tabText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  tabTextActive: {
-    color: COLORS.accentBlue,
-    fontWeight: '700',
-  },
+  addBtnText: { color: '#FFF', fontWeight: '700', fontSize: 13 },
+
+  tabContainer: { flexDirection: 'row', borderRadius: 12, padding: 4, borderWidth: 1 },
+  tabBtn: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: 'center' },
+  tabText: { fontSize: 13, fontWeight: '700' },
+
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.bgSecondary,
+    gap: 8,
     borderRadius: 12,
-    paddingHorizontal: 12,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
+    paddingHorizontal: 12,
   },
-  searchIcon: {
-    marginRight: 8,
-  },
-  searchInput: {
-    flex: 1,
-    paddingVertical: 10,
-    color: COLORS.textPrimary,
-    fontSize: 13,
-  },
-  userCard: {
+  searchInput: { flex: 1, paddingVertical: 10, fontSize: 13 },
+
+  loadingWrap: { paddingVertical: 32, alignItems: 'center' },
+  emptyText: { fontSize: 13, textAlign: 'center', paddingVertical: 24 },
+
+  userCard: { borderRadius: 14, padding: 14, borderWidth: 1 },
+  userCardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  userName: { fontSize: 15, fontWeight: '700' },
+  userSub: { fontSize: 12, marginTop: 2 },
+  iconActionBtn: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  allocText: { fontSize: 12, marginTop: 8 },
+
+  modalOverlay: { flex: 1, justifyContent: 'center' },
+  modalScrollWrap: { flexGrow: 1, justifyContent: 'center', padding: 20 },
+  modalCard: { borderRadius: 18, padding: 20, borderWidth: 1 },
+  modalTitle: { fontSize: 18, fontWeight: '800', marginBottom: 10 },
+  fieldLabel: { fontSize: 12, fontWeight: '600', marginBottom: 5, marginTop: 10 },
+  modalInput: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
+  modalBtnRow: { flexDirection: 'row', gap: 10, marginTop: 18 },
+  cancelBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
+  cancelBtnText: { fontSize: 13, fontWeight: '700' },
+  saveBtn: { flex: 1.5, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
+  saveBtnText: { color: '#FFF', fontSize: 13, fontWeight: '700' },
+  chipBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 9, borderWidth: 1 },
+  secTag: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  ratePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
+  lockMetaPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.bgCard,
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 10,
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
   },
-  avatarCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.accentBlue,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  avatarText: {
-    color: '#FFF',
-    fontWeight: '800',
-    fontSize: 18,
-  },
-  userInfo: {
-    flex: 1,
-  },
-  userName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  userSub: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  userDetail: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    marginTop: 2,
-  },
-  deleteBtn: {
-    padding: 8,
-  },
-  deleteText: {
-    fontSize: 16,
-  },
-  emptyCard: {
-    padding: 30,
-    alignItems: 'center',
-  },
-  emptyText: {
-    color: COLORS.textMuted,
-    fontSize: 14,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalCard: {
-    backgroundColor: COLORS.bgCard,
-    borderRadius: 24,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  modalSub: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginBottom: 16,
-  },
-  fieldLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-    marginBottom: 4,
-    marginTop: 8,
-  },
-  modalInput: {
-    backgroundColor: COLORS.bgSecondary,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.borderSubtle,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: COLORS.textPrimary,
-    fontSize: 13,
-  },
-  modalBtnRow: {
+  adminEditBtn: {
     flexDirection: 'row',
-    gap: 12,
-    marginTop: 20,
-  },
-  cancelBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
     alignItems: 'center',
-    backgroundColor: COLORS.bgGlass,
-  },
-  cancelBtnText: {
-    color: COLORS.textSecondary,
-    fontWeight: '600',
-  },
-  saveBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  saveBtnText: {
-    color: '#FFF',
-    fontWeight: '700',
-  },
-  assignBtn: {
-    backgroundColor: 'rgba(59, 130, 246, 0.12)',
+    gap: 5,
+    paddingHorizontal: 12,
     paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(59, 130, 246, 0.3)',
-    marginTop: 4,
-  },
-  assignBtnText: {
-    color: '#60A5FA',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  chipBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.07)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-  },
-  chipBtnSelected: {
-    backgroundColor: '#3B82F6',
-    borderColor: '#60A5FA',
-  },
-  chipBtnSelectedSubject: {
-    backgroundColor: '#8B5CF6',
-    borderColor: '#C084FC',
-  },
-  chipText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    fontWeight: '600',
-  },
-  chipTextSelected: {
-    color: '#FFFFFF',
-    fontWeight: '800',
+    borderRadius: 9,
   },
 });

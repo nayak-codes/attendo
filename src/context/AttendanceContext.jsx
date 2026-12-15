@@ -1,6 +1,22 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { db, collection, doc, updateDoc, onSnapshot, query, where, writeBatch, serverTimestamp } from '../firebase';
+import {
+  db,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  updateDoc,
+  onSnapshot,
+  query,
+  where,
+  writeBatch,
+  serverTimestamp,
+} from '../firebase';
 import { useAuth } from './AuthContext';
+import {
+  canEditAttendanceSession,
+  getSessionSubmittedAtMs,
+} from '../utils/attendancePolicy';
 
 const AttendanceContext = createContext(null);
 export const useAttendance = () => useContext(AttendanceContext);
@@ -8,8 +24,9 @@ export const useAttendance = () => useContext(AttendanceContext);
 export const AttendanceProvider = ({ children }) => {
   const { user } = useAuth();
 
-  // Teacher: local sessions submitted this session
+  // Teacher: live Firestore sessions & optimistic sessions submitted this session
   const [sessions, setSessions] = useState([]);
+  const [liveTeacherSessions, setLiveTeacherSessions] = useState([]);
   const [submitting, setSubmitting] = useState(false);
 
   // Student & Teacher live timetable & config data
@@ -23,8 +40,9 @@ export const AttendanceProvider = ({ children }) => {
   const unsubNotifRef = useRef(null);
   const unsubTTRef = useRef(null);
   const unsubConfigRef = useRef(null);
+  const unsubTeacherSessionsRef = useRef(null);
 
-  const collegeCode = user?.selectedCollegeCode || user?.collegeCode || 'VJIT';
+  const collegeCode = user?.selectedCollegeCode || user?.collegeCode || '';
 
   // Live subscription to collegeConfig & timetables for all logged in users
   useEffect(() => {
@@ -59,6 +77,58 @@ export const AttendanceProvider = ({ children }) => {
       if (unsubTTRef.current) { unsubTTRef.current(); unsubTTRef.current = null; }
     };
   }, [collegeCode]);
+
+  // Live Firestore sessions for logged-in faculty member
+  useEffect(() => {
+    const teacherIdentifiers = [user?.uid, user?.id, user?.collegeId]
+      .filter(Boolean)
+      .map((v) => String(v).trim());
+
+    if (user?.role !== 'teacher' || teacherIdentifiers.length === 0) {
+      setLiveTeacherSessions([]);
+      return;
+    }
+
+    if (unsubTeacherSessionsRef.current) {
+      unsubTeacherSessionsRef.current();
+      unsubTeacherSessionsRef.current = null;
+    }
+
+    const q = query(collection(db, 'sessions'), where('collegeCode', '==', collegeCode));
+    unsubTeacherSessionsRef.current = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((s) => {
+            if (s.teacherId && teacherIdentifiers.includes(String(s.teacherId).trim())) {
+              return true;
+            }
+            if (
+              s.teacherName &&
+              user?.name &&
+              s.teacherName.toLowerCase().trim() === user.name.toLowerCase().trim()
+            ) {
+              return true;
+            }
+            return false;
+          })
+          .sort((a, b) => (getSessionSubmittedAtMs(b) || 0) - (getSessionSubmittedAtMs(a) || 0));
+        setLiveTeacherSessions(list);
+      },
+      (err) => {
+        console.warn('Teacher sessions subscription error:', err.message);
+        setLiveTeacherSessions([]);
+      }
+    );
+
+    return () => {
+      if (unsubTeacherSessionsRef.current) {
+        unsubTeacherSessionsRef.current();
+        unsubTeacherSessionsRef.current = null;
+      }
+    };
+  }, [user?.role, user?.uid, user?.id, user?.collegeId, user?.name, collegeCode]);
 
   // Subscribe to live student data when student logs in
   useEffect(() => {
@@ -108,14 +178,79 @@ export const AttendanceProvider = ({ children }) => {
   }, [user?.uid, user?.role, user?.rollNo, user?.collegeId]);
 
   /**
-   * Teacher submits attendance — writes to Firestore.
+   * Teacher or Admin submits/updates attendance — writes to Firestore.
+   * Preserves original submission timestamp on edit and enforces 10-hour faculty lock.
    */
-  const submitAttendance = useCallback(async (sessionInfo, attendanceList) => {
+  const submitAttendance = useCallback(async (sessionInfo, attendanceListArg) => {
     setSubmitting(true);
     try {
+      const attendanceList = Array.isArray(attendanceListArg)
+        ? attendanceListArg
+        : Array.isArray(sessionInfo?.attendance)
+        ? sessionInfo.attendance
+        : Array.isArray(sessionInfo?.students)
+        ? sessionInfo.students
+        : [];
+
+      const actorRole = String(sessionInfo?.editedByRole || user?.role || 'teacher')
+        .toLowerCase()
+        .trim();
+
       const batch = writeBatch(db);
 
       let sessionId = sessionInfo.existingSessionId || sessionInfo.id;
+      let existingData = null;
+      let isUpdatingExisting = false;
+
+      if (sessionId) {
+        try {
+          const existingSnap = await getDoc(doc(db, 'sessions', sessionId));
+          if (existingSnap.exists()) {
+            existingData = { id: existingSnap.id, ...existingSnap.data() };
+            isUpdatingExisting = true;
+          }
+        } catch (err) {
+          console.warn('Error loading existing session:', err.message);
+        }
+      }
+
+      if (!isUpdatingExisting && sessionInfo?.date && sessionInfo?.section && sessionInfo?.subject) {
+        try {
+          const dupQ = query(
+            collection(db, 'sessions'),
+            where('date', '==', sessionInfo.date),
+            where('section', '==', sessionInfo.section),
+            where('subject', '==', sessionInfo.subject)
+          );
+          const dupSnap = await getDocs(dupQ);
+          const matchingDoc = dupSnap.docs.find((d) => {
+            const data = d.data();
+            return !sessionInfo.session || !data.session || data.session === sessionInfo.session;
+          });
+          if (matchingDoc) {
+            sessionId = matchingDoc.id;
+            existingData = { id: matchingDoc.id, ...matchingDoc.data() };
+            isUpdatingExisting = true;
+          }
+        } catch (err) {
+          console.warn('Duplicate session lookup warning:', err.message);
+        }
+      }
+
+      if (isUpdatingExisting && existingData) {
+        const access = canEditAttendanceSession({
+          session: existingData,
+          role: actorRole,
+        });
+        if (!access.allowed) {
+          const err = new Error(
+            'The 10-hour edit window has expired. Only an Admin can edit this session.'
+          );
+          err.code = 'EDIT_WINDOW_EXPIRED';
+          throw err;
+        }
+      }
+
       let sessionRef;
       if (sessionId) {
         sessionRef = doc(db, 'sessions', sessionId);
@@ -124,24 +259,79 @@ export const AttendanceProvider = ({ children }) => {
         sessionId = sessionRef.id;
       }
 
+      const nowMs = Date.now();
+      const preservedSubmittedMs = isUpdatingExisting
+        ? (getSessionSubmittedAtMs(existingData) ??
+            getSessionSubmittedAtMs(sessionInfo) ??
+            nowMs)
+        : nowMs;
+
+      const resolvedCollegeCode =
+        sessionInfo.collegeCode || existingData?.collegeCode || collegeCode || '';
+      const resolvedTeacherId = isUpdatingExisting
+        ? (existingData?.teacherId || sessionInfo.teacherId || user?.id || user?.uid || 'unknown')
+        : (sessionInfo.teacherId || user?.id || user?.uid || 'unknown');
+      const resolvedTeacherName = isUpdatingExisting
+        ? (existingData?.teacherName || sessionInfo.teacherName || user?.name || '')
+        : (sessionInfo.teacherName || user?.name || '');
+
+      const compactStudents = attendanceList.map((record) => ({
+        studentId: record.id || record.studentId,
+        rollNo: record.rollNo || '',
+        name: record.name || '',
+        status: record.status,
+      }));
+
       const sessionData = {
         subject: sessionInfo.subject,
         section: sessionInfo.section,
-        year: sessionInfo.year,
-        department: sessionInfo.department || 'CSE',
+        year: sessionInfo.year || existingData?.year || '',
+        department: sessionInfo.department || existingData?.department || 'CSE',
+        collegeCode: resolvedCollegeCode,
         session: sessionInfo.session,
+        time: sessionInfo.session,
         date: sessionInfo.date,
-        teacherId: user?.id || user?.uid || 'unknown',
-        teacherName: user?.name || '',
-        presentCount: attendanceList.filter(a => a.status === 'present').length,
-        absentCount: attendanceList.filter(a => a.status === 'absent').length,
+        teacherId: resolvedTeacherId,
+        teacherName: resolvedTeacherName,
+        presentCount: attendanceList.filter((a) => a.status === 'present').length,
+        absentCount: attendanceList.filter((a) => a.status === 'absent').length,
         totalCount: attendanceList.length,
-        submittedAt: serverTimestamp(),
+        students: compactStudents,
+        firstSubmittedAtMs: preservedSubmittedMs,
+        submittedAtMs: preservedSubmittedMs,
+        firstSubmittedAt: isUpdatingExisting
+          ? (existingData?.firstSubmittedAt || existingData?.submittedAt || serverTimestamp())
+          : serverTimestamp(),
+        submittedAt: isUpdatingExisting
+          ? (existingData?.submittedAt || serverTimestamp())
+          : serverTimestamp(),
       };
+
+      if (isUpdatingExisting) {
+        sessionData.lastEditedAt = serverTimestamp();
+        sessionData.lastEditedAtMs = nowMs;
+        sessionData.lastEditedByRole = actorRole;
+        sessionData.lastEditedByName = sessionInfo.editedByName || user?.name || '';
+      }
+
       batch.set(sessionRef, sessionData, { merge: true });
 
+      if (isUpdatingExisting) {
+        try {
+          const oldAttQ = query(collection(db, 'attendance'), where('sessionId', '==', sessionId));
+          const oldAttSnap = await getDocs(oldAttQ);
+          oldAttSnap.forEach((d) => batch.delete(d.ref));
+
+          const oldNotifQ = query(collection(db, 'notifications'), where('sessionId', '==', sessionId));
+          const oldNotifSnap = await getDocs(oldNotifQ);
+          oldNotifSnap.forEach((d) => batch.delete(d.ref));
+        } catch (err) {
+          console.warn('Error clearing stale session records:', err.message);
+        }
+      }
+
       // Attendance records
-      attendanceList.forEach(record => {
+      attendanceList.forEach((record) => {
         const attRef = doc(collection(db, 'attendance'));
         batch.set(attRef, {
           sessionId: sessionId,
@@ -151,15 +341,17 @@ export const AttendanceProvider = ({ children }) => {
           status: record.status,
           subject: sessionInfo.subject,
           section: sessionInfo.section,
-          year: sessionInfo.year,
+          year: sessionInfo.year || existingData?.year || '',
+          collegeCode: resolvedCollegeCode,
           date: sessionInfo.date,
           session: sessionInfo.session,
+          teacherName: resolvedTeacherName,
           createdAt: serverTimestamp(),
         });
       });
 
       // Notifications for absent students
-      attendanceList.filter(a => a.status === 'absent').forEach(student => {
+      attendanceList.filter((a) => a.status === 'absent').forEach((student) => {
         const notifRef = doc(collection(db, 'notifications'));
         batch.set(notifRef, {
           studentId: student.id || student.studentId,
@@ -168,6 +360,7 @@ export const AttendanceProvider = ({ children }) => {
           sessionId: sessionId,
           subject: sessionInfo.subject,
           session: sessionInfo.session,
+          collegeCode: resolvedCollegeCode,
           date: sessionInfo.date,
           message: `You are absent in ${sessionInfo.subject} (${sessionInfo.session}) on ${sessionInfo.date}.`,
           read: false,
@@ -180,14 +373,38 @@ export const AttendanceProvider = ({ children }) => {
       const newSession = {
         id: sessionId,
         ...sessionInfo,
+        collegeCode: resolvedCollegeCode,
+        teacherId: resolvedTeacherId,
+        teacherName: resolvedTeacherName,
         attendance: attendanceList,
-        submittedAt: new Date().toISOString(),
+        students: compactStudents,
+        firstSubmittedAtMs: preservedSubmittedMs,
+        submittedAtMs: preservedSubmittedMs,
+        submittedAt:
+          isUpdatingExisting && existingData?.submittedAt
+            ? existingData.submittedAt
+            : new Date(preservedSubmittedMs).toISOString(),
+        lastEditedByRole: isUpdatingExisting ? actorRole : undefined,
       };
-      setSessions(prev => {
-        const idx = prev.findIndex(s => s.id === sessionId || (s.date === sessionInfo.date && s.section === sessionInfo.section && s.subject === sessionInfo.subject && s.session === sessionInfo.session));
+      setSessions((prev) => {
+        const idx = prev.findIndex(
+          (s) =>
+            s.id === sessionId ||
+            (s.date === sessionInfo.date &&
+              s.section === sessionInfo.section &&
+              s.subject === sessionInfo.subject &&
+              s.session === sessionInfo.session)
+        );
         if (idx >= 0) {
+          const prevSess = prev[idx];
+          const prevMs = getSessionSubmittedAtMs(prevSess) || preservedSubmittedMs;
           const updated = [...prev];
-          updated[idx] = newSession;
+          updated[idx] = {
+            ...newSession,
+            firstSubmittedAtMs: prevMs,
+            submittedAtMs: prevMs,
+            submittedAt: prevSess.submittedAt || newSession.submittedAt,
+          };
           return updated;
         }
         return [newSession, ...prev];
@@ -196,7 +413,14 @@ export const AttendanceProvider = ({ children }) => {
     } finally {
       setSubmitting(false);
     }
-  }, [user]);
+  }, [user, collegeCode]);
+
+  const getAttendanceBySessionId = useCallback(async (sessionId) => {
+    if (!sessionId) return [];
+    const q = query(collection(db, 'attendance'), where('sessionId', '==', sessionId));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  }, []);
 
   /** Subject-wise map from live records */
   const getStudentAttendance = useCallback((rollNo) => {
@@ -221,7 +445,9 @@ export const AttendanceProvider = ({ children }) => {
   return (
     <AttendanceContext.Provider value={{
       sessions,
+      liveTeacherSessions,
       submitAttendance,
+      getAttendanceBySessionId,
       submitting,
       loading,
       attendanceRecords,

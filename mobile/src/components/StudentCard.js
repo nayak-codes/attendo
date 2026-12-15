@@ -1,18 +1,19 @@
 import React, { useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Animated } from 'react-native';
-import { COLORS } from '../theme/colors';
+import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from '../context/ThemeContext';
 import { getInitials } from '../data/mockData';
 
 export default function StudentCard({ student, status, onToggle }) {
+  const { colors } = useTheme();
   const isPresent = status === 'present';
   const initials = getInitials(student.name);
   const scaleAnim = useRef(new Animated.Value(1)).current;
 
   const handlePress = () => {
-    // Bounce animation on tap
     Animated.sequence([
-      Animated.timing(scaleAnim, { toValue: 0.92, duration: 80, useNativeDriver: true }),
-      Animated.timing(scaleAnim, { toValue: 1, duration: 120, useNativeDriver: true }),
+      Animated.timing(scaleAnim, { toValue: 0.94, duration: 75, useNativeDriver: true }),
+      Animated.timing(scaleAnim, { toValue: 1, duration: 110, useNativeDriver: true }),
     ]).start();
     onToggle(student.id);
   };
@@ -26,36 +27,65 @@ export default function StudentCard({ student, status, onToggle }) {
       <Animated.View
         style={[
           styles.card,
-          isPresent ? styles.cardPresent : styles.cardAbsent,
-          { transform: [{ scale: scaleAnim }] },
+          {
+            backgroundColor: colors.bgCard,
+            borderColor: isPresent ? colors.presentBorder : colors.absentBorder,
+            transform: [{ scale: scaleAnim }],
+          },
         ]}
       >
-        {/* Color accent bar */}
-        <View style={[styles.topBar, isPresent ? styles.barPresent : styles.barAbsent]} />
+        <View
+          style={[
+            styles.topBar,
+            { backgroundColor: isPresent ? colors.present : colors.absent },
+          ]}
+        />
 
-        {/* Roll No + Badge row */}
         <View style={styles.topRow}>
-          <Text style={styles.rollNo}>{student.rollNo}</Text>
-          <View style={[styles.badge, isPresent ? styles.badgePresent : styles.badgeAbsent]}>
-            <Text style={[styles.badgeText, { color: isPresent ? COLORS.present : COLORS.absent }]}>
-              {isPresent ? '✓' : '✕'}
-            </Text>
+          <Text style={[styles.rollNo, { color: colors.textMuted }]}>{student.rollNo}</Text>
+          <View
+            style={[
+              styles.badge,
+              { backgroundColor: isPresent ? colors.presentBg : colors.absentBg },
+            ]}
+          >
+            <Ionicons
+              name={isPresent ? 'checkmark' : 'close'}
+              size={12}
+              color={isPresent ? colors.present : colors.absent}
+            />
           </View>
         </View>
 
-        {/* Avatar */}
-        <View style={[styles.avatar, isPresent ? styles.avatarPresent : styles.avatarAbsent]}>
+        <View
+          style={[
+            styles.avatar,
+            { backgroundColor: isPresent ? colors.accentBlue : colors.absent },
+          ]}
+        >
           <Text style={styles.avatarText}>{initials}</Text>
         </View>
 
-        {/* Name & dept */}
-        <Text style={styles.name} numberOfLines={1}>{student.name}</Text>
-        <Text style={styles.dept}>{student.department} • Sec {student.section}</Text>
+        <Text style={[styles.name, { color: colors.textPrimary }]} numberOfLines={1}>
+          {student.name}
+        </Text>
+        <Text style={[styles.dept, { color: colors.textMuted }]}>
+          {student.department} • Sec {student.section}
+        </Text>
 
-        {/* Action hint */}
-        <View style={[styles.hintBox, isPresent ? styles.hintBoxPresent : styles.hintBoxAbsent]}>
-          <Text style={[styles.hintText, { color: isPresent ? COLORS.present : COLORS.absent }]}>
-            {isPresent ? '✅ Present' : '❌ Absent'}
+        <View
+          style={[
+            styles.hintBox,
+            { backgroundColor: isPresent ? colors.presentBg : colors.absentBg },
+          ]}
+        >
+          <Ionicons
+            name={isPresent ? 'checkmark-circle' : 'close-circle'}
+            size={13}
+            color={isPresent ? colors.present : colors.absent}
+          />
+          <Text style={[styles.hintText, { color: isPresent ? colors.present : colors.absent }]}>
+            {isPresent ? 'Present' : 'Absent'}
           </Text>
         </View>
       </Animated.View>
@@ -65,22 +95,13 @@ export default function StudentCard({ student, status, onToggle }) {
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 18,
-    backgroundColor: COLORS.bgCard,
+    borderRadius: 16,
     borderWidth: 1.5,
     alignItems: 'center',
     overflow: 'hidden',
-    paddingTop: 10,
+    paddingTop: 12,
     paddingHorizontal: 10,
     paddingBottom: 10,
-  },
-  cardPresent: {
-    borderColor: COLORS.presentBorder,
-    backgroundColor: 'rgba(16, 185, 129, 0.07)',
-  },
-  cardAbsent: {
-    borderColor: COLORS.absentBorder,
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
   },
   topBar: {
     position: 'absolute',
@@ -88,24 +109,18 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 3,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
   },
-  barPresent: { backgroundColor: COLORS.present },
-  barAbsent: { backgroundColor: COLORS.absent },
   topRow: {
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 8,
-    marginTop: 2,
   },
   rollNo: {
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '700',
-    color: COLORS.textMuted,
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   badge: {
     width: 20,
@@ -114,48 +129,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgePresent: { backgroundColor: COLORS.presentBg },
-  badgeAbsent: { backgroundColor: COLORS.absentBg },
-  badgeText: { fontSize: 11, fontWeight: '800' },
   avatar: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 6,
   },
-  avatarPresent: { backgroundColor: '#1A4A6E' },
-  avatarAbsent: { backgroundColor: '#5C1A1A' },
   avatarText: {
     color: '#FFFFFF',
-    fontSize: 17,
+    fontSize: 16,
     fontWeight: '800',
   },
   name: {
     fontSize: 12,
     fontWeight: '700',
-    color: COLORS.textPrimary,
     textAlign: 'center',
-    marginBottom: 1,
+    marginBottom: 2,
   },
   dept: {
-    fontSize: 9,
-    color: COLORS.textMuted,
+    fontSize: 10,
     textAlign: 'center',
     marginBottom: 8,
   },
   hintBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
     paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 8,
     width: '100%',
-    alignItems: 'center',
   },
-  hintBoxPresent: { backgroundColor: COLORS.presentBg },
-  hintBoxAbsent: { backgroundColor: COLORS.absentBg },
   hintText: {
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
   },
 });

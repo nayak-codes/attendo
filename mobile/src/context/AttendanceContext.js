@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import {
   submitSession,
+  getAttendanceBySessionId,
   subscribeStudentAttendance,
   subscribeStudentNotifications,
   subscribeCollegeConfig,
@@ -10,6 +11,7 @@ import {
   subscribeSubjectSectionAttendance,
   markNotificationRead as firestoreMarkRead,
 } from '../firebase/attendanceService';
+import { getSessionSubmittedAtMs } from '../utils/attendancePolicy';
 import { useAuth } from './AuthContext';
 
 const AttendanceContext = createContext(null);
@@ -49,7 +51,7 @@ export const AttendanceProvider = ({ children }) => {
   const sectionSubRefs = useRef({});
   const subjectAttSubRefs = useRef({});
 
-  const collegeCode = user?.selectedCollegeCode || user?.collegeCode || 'VJIT';
+  const collegeCode = user?.selectedCollegeCode || user?.collegeCode || '';
 
   // Live subscription to collegeConfig & timetables for all users
   useEffect(() => {
@@ -90,8 +92,8 @@ export const AttendanceProvider = ({ children }) => {
    */
   const subscribeToSection = useCallback((section) => {
     if (!section) return () => {};
-    const collegeCode = user?.selectedCollegeCode || user?.collegeCode || 'VJIT';
-    if (sectionSubRefs.current[section]) return () => {}; // already subscribed
+    const collegeCode = user?.selectedCollegeCode || user?.collegeCode || '';
+    if (!collegeCode || sectionSubRefs.current[section]) return () => {}; // already subscribed
     const unsub = subscribeStudentsBySection(collegeCode, section, (students) => {
       setSectionStudentsCache(prev => ({ ...prev, [section]: students }));
     });
@@ -114,18 +116,41 @@ export const AttendanceProvider = ({ children }) => {
   }, []);
 
   // When student logs in → subscribe to their Firestore data
+  // effectiveRollNo: prefer user.rollNo, fall back to user.collegeId
   useEffect(() => {
-    if (user?.role === 'student' && user?.rollNo) {
+    const effectiveRollNo = user?.rollNo || user?.collegeId || '';
+
+    if (user?.role === 'student' && effectiveRollNo) {
       setLoading(true);
 
-      // Attendance records
-      unsubAttRef.current = subscribeStudentAttendance(user.rollNo, (records) => {
+      // Unsubscribe previous if any
+      if (unsubAttRef.current) { unsubAttRef.current(); unsubAttRef.current = null; }
+      if (unsubNotifRef.current) { unsubNotifRef.current(); unsubNotifRef.current = null; }
+
+      // Attendance records — try primary rollNo first
+      unsubAttRef.current = subscribeStudentAttendance(effectiveRollNo, (records) => {
         setAttendanceRecords(records);
         setLoading(false);
       });
 
+      // If rollNo differs from collegeId, also subscribe via collegeId to catch both variants
+      if (user?.rollNo && user?.collegeId && user.rollNo !== user.collegeId) {
+        const unsubAlt = subscribeStudentAttendance(user.collegeId, (altRecords) => {
+          setAttendanceRecords(prev => {
+            const existingIds = new Set(prev.map(r => r.id));
+            const newOnly = altRecords.filter(r => !existingIds.has(r.id));
+            if (newOnly.length === 0) return prev;
+            const merged = [...prev, ...newOnly].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            return merged;
+          });
+        });
+        // Store alt unsub so we can clean it up
+        const origUnsub = unsubAttRef.current;
+        unsubAttRef.current = () => { origUnsub?.(); unsubAlt?.(); };
+      }
+
       // Notifications
-      unsubNotifRef.current = subscribeStudentNotifications(user.rollNo, (notifs) => {
+      unsubNotifRef.current = subscribeStudentNotifications(effectiveRollNo, (notifs) => {
         setNotifications(notifs);
       });
     }
@@ -138,7 +163,7 @@ export const AttendanceProvider = ({ children }) => {
       setNotifications([]);
       setLoading(false);
     };
-  }, [user?.uid, user?.role, user?.rollNo]);
+  }, [user?.uid, user?.role, user?.rollNo, user?.collegeId]);
 
   /**
    * Teacher submits attendance — writes to Firestore.
@@ -146,21 +171,45 @@ export const AttendanceProvider = ({ children }) => {
   const submitAttendance = useCallback(async (sessionInfo, attendanceList) => {
     setSubmitting(true);
     try {
+      const actorRole = String(user?.role || 'teacher').toLowerCase();
+      const college =
+        sessionInfo.collegeCode ||
+        user?.selectedCollegeCode ||
+        user?.collegeCode ||
+        '';
+      const existingSubmittedMs = getSessionSubmittedAtMs(sessionInfo);
+      const preservedSubmittedMs =
+        sessionInfo.isEdit && existingSubmittedMs
+          ? existingSubmittedMs
+          : Date.now();
+
       const sessionId = await submitSession(
         {
           ...sessionInfo,
-          teacherId: user?.uid,
-          teacherName: user?.name,
+          collegeCode: college,
+          teacherId: sessionInfo.teacherId || user?.uid || user?.id,
+          teacherName: sessionInfo.teacherName || user?.name,
+          editedByRole: actorRole,
+          editedByName: user?.name || '',
         },
         attendanceList
       );
 
-      // Keep locally for teacher dashboard today's sessions
+      // Keep locally for teacher dashboard today's sessions without resetting the 10h clock
       const newSession = {
         id: sessionId,
         ...sessionInfo,
+        collegeCode: college,
         attendance: attendanceList,
-        submittedAt: new Date().toISOString(),
+        students: attendanceList,
+        firstSubmittedAtMs: preservedSubmittedMs,
+        submittedAtMs: preservedSubmittedMs,
+        submittedAt:
+          sessionInfo.isEdit && sessionInfo.submittedAt
+            ? sessionInfo.submittedAt
+            : new Date(preservedSubmittedMs).toISOString(),
+        lastEditedAtMs: sessionInfo.isEdit ? Date.now() : undefined,
+        lastEditedByRole: sessionInfo.isEdit ? actorRole : undefined,
       };
       setLocalSessions(prev => {
         const existingIdx = prev.findIndex(s =>
@@ -168,8 +217,15 @@ export const AttendanceProvider = ({ children }) => {
           (s.date === sessionInfo.date && s.section === sessionInfo.section && s.subject === sessionInfo.subject && s.session === sessionInfo.session)
         );
         if (existingIdx >= 0) {
+          const prevSess = prev[existingIdx];
+          const prevMs = getSessionSubmittedAtMs(prevSess) || preservedSubmittedMs;
           const updated = [...prev];
-          updated[existingIdx] = newSession;
+          updated[existingIdx] = {
+            ...newSession,
+            firstSubmittedAtMs: prevMs,
+            submittedAtMs: prevMs,
+            submittedAt: prevSess.submittedAt || newSession.submittedAt,
+          };
           return updated;
         }
         return [newSession, ...prev];
@@ -243,6 +299,7 @@ export const AttendanceProvider = ({ children }) => {
       subscribeToSection,
       subscribeToSubjectAttendance,
       submitAttendance,
+      getAttendanceBySessionId,
       submitting,
       // Timetable & Config
       timetables,

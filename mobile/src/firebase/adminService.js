@@ -34,7 +34,7 @@ export async function addTeacher(teacherData) {
     role: 'teacher',
     subject: teacherData.subject.trim(),
     department: teacherData.department || 'CSE',
-    collegeCode: teacherData.collegeCode || 'VJIT',
+    collegeCode: teacherData.collegeCode || '',
     assignedSections: teacherData.assignedSections || ['A'],
     assignedSubjects: teacherData.assignedSubjects || [teacherData.subject.trim()],
     createdAt: serverTimestamp(),
@@ -72,7 +72,7 @@ export async function addStudent(studentData) {
     department: studentData.department || 'CSE',
     section: studentData.section || 'A',
     year: studentData.year || '3rd Year',
-    collegeCode: studentData.collegeCode || 'VJIT',
+    collegeCode: studentData.collegeCode || '',
     createdAt: serverTimestamp(),
   };
 
@@ -82,7 +82,7 @@ export async function addStudent(studentData) {
     department: studentData.department || 'CSE',
     section: studentData.section || 'A',
     year: studentData.year || '3rd Year',
-    collegeCode: studentData.collegeCode || 'VJIT',
+    collegeCode: studentData.collegeCode || '',
   };
 
   await setDoc(userRef, userPayload);
@@ -105,11 +105,6 @@ function isUserBelongingToCollege(userDoc, targetCollegeCode) {
   // 2. Check if ID starts with or contains the college code
   const idStr = String(userDoc.collegeId || userDoc.rollNo || userDoc.id || '').toUpperCase();
   if (idStr.startsWith(target) || idStr.includes(`${target}-`)) {
-    return true;
-  }
-
-  // 3. Strict fallback: Sample default data (CE21001, VJIT-T-001, 24J41A05EZ) strictly belongs ONLY to VJIT
-  if (target === 'VJIT' && (idStr.includes('VJIT') || idStr.startsWith('CE') || idStr.startsWith('24J') || idStr === 'S001' || idStr === 'S002' || idStr === 'T001' || idStr === 'T002')) {
     return true;
   }
 

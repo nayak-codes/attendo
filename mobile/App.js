@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { AttendanceProvider, useAttendance } from './src/context/AttendanceContext';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
-import { COLORS } from './src/theme/colors';
 
 import LoginScreen from './src/screens/LoginScreen';
 import TeacherDashboardScreen from './src/screens/TeacherDashboardScreen';
@@ -14,6 +14,7 @@ import StudentDashboardScreen from './src/screens/StudentDashboardScreen';
 import AdminDashboardScreen from './src/screens/AdminDashboardScreen';
 import SuperAdminDashboardScreen from './src/screens/SuperAdminDashboardScreen';
 import NotificationToast from './src/components/NotificationToast';
+import SplashScreen from './src/screens/SplashScreen';
 
 // Notification bridge: listens for new absent notifications and shows a toast
 function NotificationBridge() {
@@ -22,13 +23,12 @@ function NotificationBridge() {
   const [shownIds, setShownIds] = useState(new Set());
 
   useEffect(() => {
-    // Find the latest unread notification that hasn't been shown yet
     const newNotif = notifications.find(n => !n.read && !shownIds.has(n.id));
     if (newNotif && !activeToast) {
       setActiveToast(newNotif);
       setShownIds(prev => new Set([...prev, newNotif.id]));
     }
-  }, [notifications]);
+  }, [notifications, activeToast, shownIds]);
 
   if (!activeToast) return null;
 
@@ -43,6 +43,7 @@ function NotificationBridge() {
 function MainApp() {
   const [currentScreen, setCurrentScreen] = useState('Login');
   const [screenData, setScreenData] = useState(null);
+  const [showSplash, setShowSplash] = useState(true);
   const { colors, themeMode } = useTheme();
   const { user } = useAuth();
 
@@ -69,52 +70,61 @@ function MainApp() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.bgPrimary }]}>
-      <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} backgroundColor={colors.bgSecondary} />
-      <View style={styles.screenWrapper}>
-        {currentScreen === 'Login' && (
-          <LoginScreen onNavigate={navigateTo} />
-        )}
-        {currentScreen === 'TeacherDashboard' && (
-          <TeacherDashboardScreen onNavigate={navigateTo} />
-        )}
-        {currentScreen === 'Attendance' && (
-          <AttendanceScreen sessionInfo={screenData || {}} onNavigate={navigateTo} />
-        )}
-        {currentScreen === 'AttendancePreview' && (
-          <AttendancePreviewScreen data={screenData || {}} onNavigate={navigateTo} />
-        )}
-        {currentScreen === 'StudentDashboard' && (
-          <StudentDashboardScreen onNavigate={navigateTo} />
-        )}
-        {currentScreen === 'AdminDashboard' && (
-          <AdminDashboardScreen onNavigate={navigateTo} />
-        )}
-        {currentScreen === 'SuperAdminDashboard' && (
-          <SuperAdminDashboardScreen onNavigate={navigateTo} />
-        )}
-      </View>
-      {/* Global notification toast overlay */}
-      <NotificationBridge />
+      {showSplash ? (
+        <SplashScreen onFinish={() => setShowSplash(false)} />
+      ) : (
+        <>
+          <StatusBar
+            style={themeMode === 'dark' ? 'light' : 'dark'}
+            backgroundColor={colors.bgSecondary}
+          />
+          <View style={styles.screenWrapper}>
+            {currentScreen === 'Login' && (
+              <LoginScreen onNavigate={navigateTo} />
+            )}
+            {currentScreen === 'TeacherDashboard' && (
+              <TeacherDashboardScreen onNavigate={navigateTo} />
+            )}
+            {currentScreen === 'Attendance' && (
+              <AttendanceScreen sessionInfo={screenData || {}} onNavigate={navigateTo} />
+            )}
+            {currentScreen === 'AttendancePreview' && (
+              <AttendancePreviewScreen data={screenData || {}} onNavigate={navigateTo} />
+            )}
+            {currentScreen === 'StudentDashboard' && (
+              <StudentDashboardScreen onNavigate={navigateTo} />
+            )}
+            {currentScreen === 'AdminDashboard' && (
+              <AdminDashboardScreen onNavigate={navigateTo} />
+            )}
+            {currentScreen === 'SuperAdminDashboard' && (
+              <SuperAdminDashboardScreen onNavigate={navigateTo} />
+            )}
+          </View>
+          <NotificationBridge />
+        </>
+      )}
     </View>
   );
 }
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <AttendanceProvider>
-          <MainApp />
-        </AttendanceProvider>
-      </AuthProvider>
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <AttendanceProvider>
+            <MainApp />
+          </AttendanceProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.bgPrimary,
   },
   screenWrapper: {
     flex: 1,

@@ -1,8 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  db, collection, doc, setDoc, onSnapshot, query, where, getDocs
+  Calendar,
+  Sliders,
+  Save,
+  CheckCircle2,
+  Clock,
+  Utensils,
+  Pencil,
+  AlertTriangle,
+  X,
+} from 'lucide-react';
+import {
+  db, doc, setDoc, onSnapshot
 } from '../../firebase';
+import { getTeacherSectionAllocation } from '../../utils/sectionAllocations';
 import './TimetableBuilder.css';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -36,7 +48,28 @@ const buildTimeline = (config) => {
   return slots;
 };
 
-const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], initialSection }) => {
+const TimetableBuilder = ({
+  adminCollegeCode,
+  sections = [],
+  teachers = [],
+  initialSection,
+  lockedDepartment = '',
+  allowConfigEdit = true,
+}) => {
+  const scopedDept = lockedDepartment ? lockedDepartment.toUpperCase().trim() : '';
+  const visibleSections = useMemo(
+    () => (scopedDept
+      ? sections.filter(s => (s.department || '').toUpperCase().trim() === scopedDept)
+      : sections),
+    [sections, scopedDept]
+  );
+  const visibleTeachers = useMemo(
+    () => (scopedDept
+      ? teachers.filter(t => !t.department || t.department.toUpperCase().trim() === scopedDept)
+      : teachers),
+    [teachers, scopedDept]
+  );
+
   const [selectedSectionObj, setSelectedSectionObj] = useState(null);
   const [config, setConfig] = useState(null);
   const [loadingConfig, setLoadingConfig] = useState(true);
@@ -78,27 +111,31 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
 
   // Auto-select initialSection or first section
   useEffect(() => {
-    if (sections && sections.length > 0) {
+    if (visibleSections && visibleSections.length > 0) {
       if (initialSection) {
         const initialName = typeof initialSection === 'object' ? initialSection.displayName : initialSection;
         const initialYear = typeof initialSection === 'object' ? initialSection.year : null;
         const initialId = typeof initialSection === 'object' ? initialSection.id : initialSection;
 
-        const match = sections.find(s =>
+        const match = visibleSections.find(s =>
           s.id === initialId ||
           (s.displayName === initialName && (!initialYear || s.year === initialYear)) ||
           s.displayName === initialName
         );
         if (match) {
-          setSelectedSectionObj(match);
+          if (selectedSectionObj?.id !== match.id) {
+            setSelectedSectionObj(match);
+          }
           return;
         }
       }
-      if (!selectedSectionObj || !sections.some(s => s.id === selectedSectionObj.id)) {
-        setSelectedSectionObj(sections[0]);
+      if (!selectedSectionObj || !visibleSections.some(s => s.id === selectedSectionObj.id)) {
+        setSelectedSectionObj(visibleSections[0]);
       }
+    } else if (selectedSectionObj) {
+      setSelectedSectionObj(null);
     }
-  }, [initialSection, sections]);
+  }, [initialSection, visibleSections]);
 
   // Load college config from Firestore
   useEffect(() => {
@@ -135,14 +172,27 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
     return () => unsub();
   }, [selectedSectionObj, adminCollegeCode]);
 
-  // Collect subjects from teachers
+  // Collect subjects from teachers (+ baseline curriculum defaults so dropdown is always helpful)
   useEffect(() => {
-    const allSubjects = new Set();
-    teachers.forEach(t => {
+    const BASE_SUBJECTS = [
+      'Operating Systems',
+      'DBMS',
+      'Data Structures',
+      'Computer Networks',
+      'Machine Learning',
+      'Web Development',
+      'Python Programming',
+      'Software Engineering',
+    ];
+    const allSubjects = new Set(BASE_SUBJECTS);
+    visibleTeachers.forEach(t => {
       (t.assignedSubjects || [t.subject]).forEach(s => s && allSubjects.add(s));
+      (t.sectionAllocations || []).forEach(alloc => {
+        (alloc.subjects || []).forEach(s => s && allSubjects.add(s));
+      });
     });
     setSubjects(Array.from(allSubjects));
-  }, [teachers]);
+  }, [visibleTeachers]);
 
   const handleSaveConfig = async () => {
     setIsSubmitting(true);
@@ -153,7 +203,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
         updatedAt: new Date().toISOString(),
       });
       setShowConfigModal(false);
-      triggerToast('⚙️ Timetable configuration saved!');
+      triggerToast('Timetable configuration saved');
     } catch (err) {
       alert('Failed to save config: ' + err.message);
     }
@@ -217,7 +267,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
         schedule: newTimetable,
         updatedAt: new Date().toISOString(),
       });
-      triggerToast(`⚡ Live updated P${period} (${day}) for ${selectedSectionObj.displayName} (${selectedSectionObj.year})!`);
+      triggerToast(`Updated P${period} (${day}) for ${selectedSectionObj.displayName} (${selectedSectionObj.year})`);
     } catch (err) {
       console.warn('Live save error:', err);
     }
@@ -239,7 +289,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
       });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-      triggerToast(`📅 Timetable for ${selectedSectionObj.displayName} (${selectedSectionObj.year}) saved & synced to Mobile!`);
+      triggerToast(`Timetable for ${selectedSectionObj.displayName} (${selectedSectionObj.year}) saved and synced`);
     } catch (err) {
       alert('Failed to save timetable: ' + err.message);
     }
@@ -266,7 +316,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
         schedule: newTimetable,
         updatedAt: new Date().toISOString(),
       });
-      triggerToast(`🗑️ Cleared P${period} (${day}) for ${selectedSectionObj.displayName} (${selectedSectionObj.year})`);
+      triggerToast(`Cleared P${period} (${day}) for ${selectedSectionObj.displayName} (${selectedSectionObj.year})`);
     } catch (err) {
       console.warn('Live clear error:', err);
     }
@@ -278,7 +328,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
 
   const timeline = buildTimeline(config);
   const teacherMap = {};
-  teachers.forEach(t => { teacherMap[t.id] = t; });
+  visibleTeachers.forEach(t => { teacherMap[t.id] = t; });
 
   const subjectColors = [
     '#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#84cc16', '#f97316'
@@ -300,20 +350,34 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
       {/* Header */}
       <div className="tt-header">
         <div>
-          <h2 className="tt-title">📅 Timetable Builder</h2>
-          <p className="tt-sub">Build weekly schedules for each section & year — auto-synced to Mobile App</p>
+          <h2 className="tt-title">
+            <Calendar size={20} /> Timetable Builder
+          </h2>
+          <p className="tt-sub">Configure period timings and build weekly schedules for each section &amp; year.</p>
         </div>
         <div className="tt-header-actions">
-          <button className="btn-tt-config" onClick={() => setShowConfigModal(true)}>
-            ⚙️ Configure Periods
-          </button>
+          {allowConfigEdit && (
+            <button className="btn-tt-config" onClick={() => setShowConfigModal(true)}>
+              <Sliders size={14} /> Configure Periods
+            </button>
+          )}
           {selectedSectionObj && (
             <button
               className={`btn-tt-save ${saved ? 'saved' : ''}`}
               onClick={handleSaveTimetable}
               disabled={isSubmitting}
             >
-              {saved ? '✅ Saved!' : isSubmitting ? 'Saving...' : '💾 Save & Sync'}
+              {saved ? (
+                <>
+                  <CheckCircle2 size={15} /> Saved
+                </>
+              ) : isSubmitting ? (
+                'Saving...'
+              ) : (
+                <>
+                  <Save size={15} /> Save Timetable
+                </>
+              )}
             </button>
           )}
         </div>
@@ -321,22 +385,34 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
 
       {/* Config Summary */}
       <div className="tt-config-summary">
-        <span>🕘 Start: <strong>{config.startTime}</strong></span>
-        <span>⏱ {config.periodsPerDay} periods × {config.periodDuration} min</span>
+        <span><Clock size={13} /> Start: <strong>{config.startTime}</strong></span>
+        <span>{config.periodsPerDay} periods × {config.periodDuration} min</span>
         {config.hasLunchBreak && (
-          <span>🍱 Lunch after Period {config.lunchAfterPeriod} ({config.lunchDuration} min)</span>
+          <span><Utensils size={13} /> Lunch after Period {config.lunchAfterPeriod} ({config.lunchDuration} min)</span>
         )}
-        <span className="tt-config-edit-link" onClick={() => setShowConfigModal(true)}>Edit ✏️</span>
+        {allowConfigEdit ? (
+          <span className="tt-config-edit-link" onClick={() => setShowConfigModal(true)}>
+            Edit <Pencil size={12} />
+          </span>
+        ) : (
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 'auto' }}>
+            Institution bell schedule managed by College Head
+          </span>
+        )}
       </div>
 
       {/* Section Selector */}
       <div className="tt-section-selector">
-        <label className="tt-selector-label">Select Section & Academic Year to Edit Timetable:</label>
+        <label className="tt-selector-label">
+          Select {scopedDept ? `${scopedDept} ` : ''}Section &amp; Academic Year to Edit Timetable:
+        </label>
         <div className="tt-sections-list">
-          {sections.length === 0 ? (
-            <p className="tt-no-sections">⚠️ No sections created yet. Go to "Sections" tab first.</p>
+          {visibleSections.length === 0 ? (
+            <p className="tt-no-sections">
+              <AlertTriangle size={14} /> No {scopedDept ? `${scopedDept} ` : ''}sections created yet. Go to &ldquo;Sections&rdquo; tab first.
+            </p>
           ) : (
-            sections.map(sec => {
+            visibleSections.map(sec => {
               const isSelected = selectedSectionObj?.id === sec.id;
               return (
                 <button
@@ -370,7 +446,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
                 <div className={`tt-cell tt-period-label ${slot.isLunch ? 'lunch-label' : ''}`}>
                   {slot.isLunch ? (
                     <div className="lunch-slot-label">
-                      <span>🍱</span>
+                      <Utensils size={14} />
                       <span>LUNCH</span>
                       <span className="slot-time">{slot.start}–{slot.end}</span>
                     </div>
@@ -387,7 +463,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
                   if (slot.isLunch) {
                     return (
                       <div key={`${day}-lunch`} className="tt-cell lunch-cell">
-                        🍱 Lunch Break
+                        <Utensils size={13} /> Lunch Break
                       </div>
                     );
                   }
@@ -408,7 +484,8 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
                           <button
                             className="cell-clear-btn"
                             onClick={e => { e.stopPropagation(); clearCell(day, slot.period); }}
-                          >✕</button>
+                            aria-label="Clear slot"
+                          ><X size={12} /></button>
                         </div>
                       ) : (
                         <div className="cell-add-hint">+ Add</div>
@@ -422,7 +499,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
         </div>
       ) : (
         <div className="tt-no-section-selected">
-          <div className="tt-empty-icon">📅</div>
+          <div className="tt-empty-icon"><Calendar size={32} /></div>
           <h3>Select a Section to Build its Timetable</h3>
           <p>Choose a section above to start building the weekly schedule</p>
         </div>
@@ -442,7 +519,7 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
                 <h3>
                   Assign Slot — {cellModal.day}, P{cellModal.period} ({cellModal.start}–{cellModal.end})
                 </h3>
-                <button className="tt-modal-close" onClick={() => setCellModal(null)}>✕</button>
+                <button className="tt-modal-close" onClick={() => setCellModal(null)} aria-label="Close"><X size={15} /></button>
               </div>
 
               <div className="tt-modal-body">
@@ -490,11 +567,24 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
                     }}
                   >
                     <option value="">— Select Faculty —</option>
-                    {teachers.map(t => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.department || 'CSE'})
-                      </option>
-                    ))}
+                    {[...visibleTeachers]
+                      .sort((a, b) => {
+                        const aOk = getTeacherSectionAllocation(a, selectedSectionObj, timetable).assigned;
+                        const bOk = getTeacherSectionAllocation(b, selectedSectionObj, timetable).assigned;
+                        if (aOk !== bOk) return aOk ? -1 : 1;
+                        return (a.name || '').localeCompare(b.name || '');
+                      })
+                      .map(t => {
+                        const alloc = getTeacherSectionAllocation(t, selectedSectionObj, timetable);
+                        const hint = alloc.assigned
+                          ? `Assigned: ${(alloc.subjects || []).join(', ') || t.department || 'CSE'}`
+                          : t.department || 'CSE';
+                        return (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({hint})
+                          </option>
+                        );
+                      })}
                   </select>
                 </div>
 
@@ -529,8 +619,8 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
               exit={{ scale: 0.9, opacity: 0 }}
             >
               <div className="tt-modal-header">
-                <h3>⚙️ Timetable Period & Lunch Configuration</h3>
-                <button className="tt-modal-close" onClick={() => setShowConfigModal(false)}>✕</button>
+                <h3><Sliders size={16} /> Timetable Period &amp; Lunch Configuration</h3>
+                <button className="tt-modal-close" onClick={() => setShowConfigModal(false)} aria-label="Close"><X size={15} /></button>
               </div>
 
               <div className="tt-modal-body">
@@ -597,7 +687,11 @@ const TimetableBuilder = ({ adminCollegeCode, sections = [], teachers = [], init
                 <div className="tt-modal-actions">
                   <button className="btn-tt-cancel" onClick={() => setShowConfigModal(false)}>Cancel</button>
                   <button className="btn-tt-confirm" onClick={handleSaveConfig} disabled={isSubmitting}>
-                    {isSubmitting ? 'Saving...' : '💾 Save Configuration'}
+                    {isSubmitting ? 'Saving...' : (
+                      <>
+                        <Save size={14} /> Save Configuration
+                      </>
+                    )}
                   </button>
                 </div>
               </div>

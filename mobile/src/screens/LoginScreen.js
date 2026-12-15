@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,23 +9,55 @@ import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Image
+  Image,
+  Modal,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
+const ROLE_OPTIONS = [
+  { id: 'student', label: 'Student' },
+  { id: 'teacher', label: 'Faculty' },
+  { id: 'admin', label: 'Admin' },
+];
+
+const INFO_CONTENT = {
+  terms: {
+    title: 'Terms of Use',
+    body: 'Knapsack is provided for authorized campus attendance and timetable access. Please keep your institutional credentials private.',
+  },
+  privacy: {
+    title: 'Privacy Policy',
+    body: 'Knapsack stores only the institutional ID, attendance records, and timetable data needed for your campus account.',
+  },
+  support: {
+    title: 'Help',
+    body: 'Need a password reset or roster update? Contact your department coordinator or college administrator.',
+  },
+};
+
 export default function LoginScreen({ onNavigate }) {
+  const insets = useSafeAreaInsets();
   const { colleges, login } = useAuth();
   const { colors, themeMode, toggleTheme } = useTheme();
 
-  const [loginMode, setLoginMode] = useState('college'); // 'college' | 'superadmin'
-  const [selectedCollegeCode, setSelectedCollegeCode] = useState('VJIT');
-  const [role, setRole] = useState('student'); // 'teacher' | 'student' | 'admin'
+  const [loginMode, setLoginMode] = useState('college');
+  const [selectedCollegeCode, setSelectedCollegeCode] = useState('');
+  const [role, setRole] = useState('student');
   const [collegeId, setCollegeId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [infoModalKey, setInfoModalKey] = useState(null);
+
+  useEffect(() => {
+    if (colleges.length > 0 && !colleges.some((c) => c.code === selectedCollegeCode)) {
+      setSelectedCollegeCode(colleges[0].code);
+    }
+  }, [colleges, selectedCollegeCode]);
 
   const handleLogin = async () => {
     setLoading(true);
@@ -33,33 +65,38 @@ export default function LoginScreen({ onNavigate }) {
 
     try {
       if (loginMode === 'superadmin') {
-        const result = await login('SUPERADMIN', password, 'superadmin');
+        if (!password.trim()) {
+          setError('Enter your Super Admin password.');
+          return;
+        }
+        const result = await login('SUPERADMIN', password.trim(), 'superadmin');
         if (result.success) {
           onNavigate('SuperAdminDashboard');
         } else {
-          setError(result.error || 'Super Admin login failed');
+          setError(result.error || 'Authentication failed.');
         }
         return;
       }
 
-      if (!collegeId || !password) {
-        setError('Please enter User ID and Password');
+      if (!collegeId.trim() || !password.trim()) {
+        setError('Enter both ID and password.');
         return;
       }
 
       const result = await login(collegeId.trim(), password.trim(), role, selectedCollegeCode);
       if (result.success) {
-        const dest = role === 'admin'
-          ? 'AdminDashboard'
-          : role === 'teacher'
-          ? 'TeacherDashboard'
-          : 'StudentDashboard';
+        const dest =
+          role === 'admin'
+            ? 'AdminDashboard'
+            : role === 'teacher'
+            ? 'TeacherDashboard'
+            : 'StudentDashboard';
         onNavigate(dest);
       } else {
-        setError(result.error || 'Login failed');
+        setError(result.error || 'Invalid credentials. Please try again.');
       }
     } catch (err) {
-      setError('Connection error. Please try again.');
+      setError('Connection failed. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -75,97 +112,132 @@ export default function LoginScreen({ onNavigate }) {
     }
   };
 
-  const handleFillDemo = () => {
-    setError('');
-    if (loginMode === 'superadmin') {
-      setPassword('superadmin123');
-      return;
-    }
-    const creds = role === 'admin'
-      ? { id: 'ADMIN-001', pass: 'admin123' }
-      : role === 'teacher'
-      ? { id: 'VJIT-T-001', pass: 'teacher123' }
-      : { id: 'CE21001', pass: 'student123' };
+  const roleIdLabel =
+    role === 'teacher' ? 'Faculty ID' : role === 'admin' ? 'Admin ID' : 'Roll Number';
 
-    setCollegeId(creds.id);
-    setPassword(creds.pass);
-  };
+  const roleIdPlaceholder =
+    role === 'teacher'
+      ? `${selectedCollegeCode}-T-001`
+      : role === 'admin'
+      ? `${selectedCollegeCode}-ADMIN`
+      : `${selectedCollegeCode}2101`;
+
+  const activeInfo = infoModalKey ? INFO_CONTENT[infoModalKey] : null;
 
   return (
     <KeyboardAvoidingView
       style={[styles.screenContainer, { backgroundColor: colors.bgPrimary }]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 12}
     >
-      {/* Top Header Bar */}
-      <View style={styles.topHeader}>
-        <View style={styles.versionBadge}>
-          <Text style={[styles.versionText, { color: colors.accentBlue }]}>⚡ Knapsack 2.0</Text>
-        </View>
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 16) }]}>
+        <View />
         <TouchableOpacity
-          style={[styles.themeToggleBtn, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}
+          style={[styles.themeBtn, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}
           onPress={toggleTheme}
-          activeOpacity={0.7}
+          activeOpacity={0.75}
+          accessibilityLabel="Toggle color theme"
         >
-          <Text style={styles.themeToggleEmoji}>{themeMode === 'dark' ? '☀️' : '🌙'}</Text>
+          <Ionicons
+            name={themeMode === 'dark' ? 'sunny-outline' : 'moon-outline'}
+            size={18}
+            color={colors.textSecondary}
+          />
         </TouchableOpacity>
       </View>
 
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={styles.contentContainer}
+        contentContainerStyle={[
+          styles.contentContainer,
+          { paddingBottom: Math.max(insets.bottom + 36, 48) },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        {/* Main Logo & Title */}
         <View style={styles.brandBox}>
           <Image
-            source={require('../../assets/app logo.png')}
-            style={{ width: 64, height: 64, borderRadius: 16, marginBottom: 12 }}
+            source={require('../../assets/app_logo.png')}
+            style={styles.logoImage}
             resizeMode="contain"
           />
           <Text style={[styles.title, { color: colors.textPrimary }]}>
             Knap<Text style={{ color: colors.accentBlue }}>sack</Text>
           </Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Multi-College Smart Attendance Network
+          <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+            Smart Campus Attendance
           </Text>
         </View>
 
-        {/* Minimal Clean Sign In Card */}
-        <View style={[styles.card, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}>
-          {/* Card Title & Mode Indicator */}
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+          ]}
+        >
           <View style={styles.cardHeaderRow}>
-            <View>
-              <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-                {loginMode === 'superadmin' ? 'Super Admin Portal 👑' : 'Sign In'}
-              </Text>
-              <Text style={[styles.cardDesc, { color: colors.textSecondary }]}>
-                {loginMode === 'superadmin'
-                  ? 'Platform infrastructure & college management'
-                  : 'Select your college server & sign in below'}
-              </Text>
-            </View>
+            <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+              {loginMode === 'superadmin' ? 'Platform Admin' : 'Sign in'}
+            </Text>
             {loginMode === 'superadmin' && (
               <TouchableOpacity
-                style={[styles.backToCollegeBtn, { backgroundColor: colors.bgGlass, borderColor: colors.borderSubtle }]}
-                onPress={() => { setLoginMode('college'); setError(''); }}
+                style={styles.backToCollegeBtn}
+                onPress={() => {
+                  setLoginMode('college');
+                  setError('');
+                }}
               >
-                <Text style={[styles.backToCollegeText, { color: colors.accentBlue }]}>← Back</Text>
+                <Ionicons name="arrow-back" size={14} color={colors.accentBlue} />
+                <Text style={[styles.backToCollegeText, { color: colors.accentBlue }]}>
+                  College Login
+                </Text>
               </TouchableOpacity>
             )}
           </View>
 
           {loginMode === 'college' ? (
             <>
-              {/* College Server Pills */}
-              <View style={styles.fieldHeaderRow}>
-                <Text style={[styles.label, { color: colors.textSecondary }]}>SELECT COLLEGE SERVER</Text>
-                <Text style={[styles.selectedCollegeBadge, { color: colors.accentBlue }]}>{selectedCollegeCode}</Text>
+              <View style={[styles.roleSegmentWrap, { backgroundColor: colors.bgGlass }]}>
+                {ROLE_OPTIONS.map((item) => {
+                  const isActive = role === item.id;
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      style={[
+                        styles.roleSegmentBtn,
+                        isActive && {
+                          backgroundColor: colors.bgCard,
+                          shadowColor: '#0F172A',
+                          shadowOffset: { width: 0, height: 1 },
+                          shadowOpacity: 0.08,
+                          shadowRadius: 3,
+                          elevation: 2,
+                        },
+                      ]}
+                      onPress={() => handleRoleSelect(item.id)}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.roleSegmentText,
+                          { color: isActive ? colors.textPrimary : colors.textMuted },
+                          isActive && { fontWeight: '700' },
+                        ]}
+                      >
+                        {item.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.collegeScroll}>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>College</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.collegeScroll}
+              >
                 {colleges.map((c) => {
                   const isSelected = selectedCollegeCode === c.code;
                   return (
@@ -173,266 +245,215 @@ export default function LoginScreen({ onNavigate }) {
                       key={c.code}
                       style={[
                         styles.collegePill,
-                        { backgroundColor: colors.bgGlass, borderColor: colors.borderSubtle },
-                        isSelected && [styles.collegePillActive, { borderColor: colors.accentBlue, backgroundColor: colors.accentBlueGlow }]
+                        {
+                          backgroundColor: isSelected ? colors.accentBlueGlow : colors.bgPrimary,
+                          borderColor: isSelected ? colors.accentBlue : colors.borderSubtle,
+                        },
                       ]}
                       onPress={() => setSelectedCollegeCode(c.code)}
-                      activeOpacity={0.7}
+                      activeOpacity={0.75}
                     >
-                      <View style={styles.pillTopRow}>
-                        <Text style={[
+                      <Text
+                        style={[
                           styles.collegePillCode,
-                          { color: colors.textSecondary },
-                          isSelected && { color: colors.accentBlue }
-                        ]}>
-                          {c.code}
-                        </Text>
-                        {isSelected && <Text style={styles.activeCheck}>✓</Text>}
-                      </View>
-                      <Text style={[styles.collegePillCity, { color: colors.textMuted }]}>{c.city}</Text>
+                          { color: isSelected ? colors.accentBlue : colors.textPrimary },
+                        ]}
+                      >
+                        {c.code}
+                      </Text>
+                      <Text style={[styles.collegePillCity, { color: colors.textMuted }]} numberOfLines={1}>
+                        {c.city}
+                      </Text>
                     </TouchableOpacity>
                   );
                 })}
               </ScrollView>
 
-              {/* User ID Field */}
-              <Text style={[styles.label, { color: colors.textSecondary }]}>
-                {role === 'teacher'
-                  ? 'TEACHER ID / EMPLOYEE CODE'
-                  : role === 'admin'
-                  ? 'COLLEGE ADMIN USER ID'
-                  : 'STUDENT ROLL NUMBER / ID'}
-              </Text>
-              <View style={[styles.inputWrapper, { backgroundColor: colors.bgSecondary, borderColor: colors.borderSubtle }]}>
-                <Text style={styles.inputIcon}>
-                  {role === 'teacher' ? '🆔' : role === 'admin' ? '🏢' : '👤'}
-                </Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>{roleIdLabel}</Text>
+              <View
+                style={[
+                  styles.inputWrapper,
+                  { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle },
+                ]}
+              >
                 <TextInput
                   style={[styles.input, { color: colors.textPrimary }]}
-                  placeholder={
-                    role === 'teacher'
-                      ? 'e.g. VJIT-T-001'
-                      : role === 'admin'
-                      ? 'e.g. VJIT-ADMIN'
-                      : 'e.g. CE21001'
-                  }
+                  placeholder={roleIdPlaceholder}
                   placeholderTextColor={colors.textMuted}
                   value={collegeId}
-                  onChangeText={setCollegeId}
+                  onChangeText={(v) => {
+                    setCollegeId(v);
+                    if (error) setError('');
+                  }}
                   autoCapitalize="none"
+                  autoCorrect={false}
                 />
               </View>
             </>
           ) : (
-            /* Super Admin Mode */
-            <View style={styles.superAdminBox}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>MASTER SUPER ADMIN ID</Text>
-              <View style={[styles.inputWrapper, { backgroundColor: colors.bgSecondary, borderColor: '#f59e0b' }]}>
-                <Text style={styles.inputIcon}>👑</Text>
+            <>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>Admin ID</Text>
+              <View
+                style={[
+                  styles.inputWrapper,
+                  { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle },
+                ]}
+              >
                 <TextInput
-                  style={[styles.input, { color: '#fbbf24', fontWeight: 'bold' }]}
+                  style={[styles.input, { color: colors.accentPurple, fontWeight: '700' }]}
                   value="SUPERADMIN"
                   editable={false}
                 />
               </View>
-            </View>
+            </>
           )}
 
-          {/* Password Field */}
-          <Text style={[styles.label, { color: colors.textSecondary }]}>PASSWORD</Text>
-          <View style={[styles.inputWrapper, { backgroundColor: colors.bgSecondary, borderColor: colors.borderSubtle }]}>
-            <Text style={styles.inputIcon}>🔒</Text>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>Password</Text>
+          <View
+            style={[
+              styles.inputWrapper,
+              { backgroundColor: colors.bgPrimary, borderColor: colors.borderSubtle },
+            ]}
+          >
             <TextInput
               style={[styles.input, { color: colors.textPrimary }]}
-              placeholder={loginMode === 'superadmin' ? 'Enter Super Admin Password' : 'Enter password'}
+              placeholder="Enter password"
               placeholderTextColor={colors.textMuted}
               secureTextEntry={!showPassword}
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(v) => {
+                setPassword(v);
+                if (error) setError('');
+              }}
             />
-            <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeBtn}>
-              <Text style={styles.eyeIcon}>{showPassword ? '👁️' : '🙈'}</Text>
+            <TouchableOpacity
+              onPress={() => setShowPassword(!showPassword)}
+              style={styles.eyeBtn}
+              accessibilityLabel="Toggle password visibility"
+            >
+              <Ionicons
+                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                size={18}
+                color={colors.textMuted}
+              />
             </TouchableOpacity>
           </View>
 
-          {error ? <Text style={[styles.errorText, { color: colors.absent }]}>⚠️ {error}</Text> : null}
+          {error ? (
+            <Text style={[styles.errorText, { color: colors.absent }]}>{error}</Text>
+          ) : null}
 
-          {/* Main Submit Button */}
           <TouchableOpacity
             style={[
               styles.submitBtn,
-              { backgroundColor: colors.accentBlue },
-              loginMode === 'superadmin' && styles.superSubmitBtn
+              {
+                backgroundColor:
+                  loginMode === 'superadmin' ? colors.accentPurple : colors.accentBlue,
+              },
             ]}
             onPress={handleLogin}
             disabled={loading}
-            activeOpacity={0.8}
+            activeOpacity={0.85}
           >
             {loading ? (
               <ActivityIndicator color="#FFFFFF" />
             ) : (
-              <Text style={styles.submitBtnText}>
-                {loginMode === 'superadmin'
-                  ? '👑 Sign In as Super Admin'
-                  : `Sign In as ${role === 'teacher' ? 'Teacher' : role === 'admin' ? 'College Admin' : 'Student'} (${selectedCollegeCode})`}
-              </Text>
+              <Text style={styles.submitBtnText}>Sign In</Text>
             )}
           </TouchableOpacity>
+        </View>
 
-          {/* Streamlined Bottom Role Switcher & Demo Auto-fill */}
-          <View style={[styles.quickPortalSection, { borderTopColor: colors.borderSubtle }]}>
-            <Text style={[styles.quickPortalTitle, { color: colors.textMuted }]}>SELECT ACCOUNT ROLE</Text>
-            <View style={styles.quickPortalGrid}>
-              <TouchableOpacity
-                style={[
-                  styles.quickPortalBtn,
-                  { backgroundColor: colors.bgGlass, borderColor: colors.borderSubtle },
-                  role === 'student' && loginMode === 'college' && { borderColor: colors.accentBlue, backgroundColor: colors.accentBlueGlow }
-                ]}
-                onPress={() => handleRoleSelect('student')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.quickEmoji}>👨‍🎓</Text>
-                <Text style={[
-                  styles.quickText,
-                  { color: colors.textSecondary },
-                  role === 'student' && loginMode === 'college' && { color: colors.accentBlue, fontWeight: '700' }
-                ]}>Student</Text>
-              </TouchableOpacity>
+        <View style={styles.footerContainer}>
+          <View style={styles.footerLinksRow}>
+            <TouchableOpacity onPress={() => setInfoModalKey('terms')}>
+              <Text style={[styles.footerLinkText, { color: colors.textMuted }]}>Terms</Text>
+            </TouchableOpacity>
+            <Text style={[styles.footerDot, { color: colors.textMuted }]}>•</Text>
+            <TouchableOpacity onPress={() => setInfoModalKey('privacy')}>
+              <Text style={[styles.footerLinkText, { color: colors.textMuted }]}>Privacy</Text>
+            </TouchableOpacity>
+            <Text style={[styles.footerDot, { color: colors.textMuted }]}>•</Text>
+            <TouchableOpacity onPress={() => setInfoModalKey('support')}>
+              <Text style={[styles.footerLinkText, { color: colors.textMuted }]}>Help</Text>
+            </TouchableOpacity>
+            {loginMode === 'college' && (
+              <>
+                <Text style={[styles.footerDot, { color: colors.textMuted }]}>•</Text>
+                <TouchableOpacity onPress={() => handleRoleSelect('superadmin')}>
+                  <Text style={[styles.footerLinkText, { color: colors.textMuted }]}>
+                    Super Admin
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+      </ScrollView>
 
-              <TouchableOpacity
-                style={[
-                  styles.quickPortalBtn,
-                  { backgroundColor: colors.bgGlass, borderColor: colors.borderSubtle },
-                  role === 'teacher' && loginMode === 'college' && { borderColor: colors.accentBlue, backgroundColor: colors.accentBlueGlow }
-                ]}
-                onPress={() => handleRoleSelect('teacher')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.quickEmoji}>👨‍🏫</Text>
-                <Text style={[
-                  styles.quickText,
-                  { color: colors.textSecondary },
-                  role === 'teacher' && loginMode === 'college' && { color: colors.accentBlue, fontWeight: '700' }
-                ]}>Teacher</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.quickPortalBtn,
-                  { backgroundColor: colors.bgGlass, borderColor: colors.borderSubtle },
-                  role === 'admin' && loginMode === 'college' && { borderColor: colors.accentBlue, backgroundColor: colors.accentBlueGlow }
-                ]}
-                onPress={() => handleRoleSelect('admin')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.quickEmoji}>🏢</Text>
-                <Text style={[
-                  styles.quickText,
-                  { color: colors.textSecondary },
-                  role === 'admin' && loginMode === 'college' && { color: colors.accentBlue, fontWeight: '700' }
-                ]}>Admin</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.quickPortalBtn,
-                  styles.superQuickBtn,
-                  loginMode === 'superadmin' && styles.superQuickBtnActive
-                ]}
-                onPress={() => handleRoleSelect('superadmin')}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.quickEmoji}>👑</Text>
-                <Text style={[styles.quickText, { color: '#fbbf24', fontWeight: '700' }]}>Super Admin</Text>
-              </TouchableOpacity>
-            </View>
-
-            <TouchableOpacity style={styles.fillDemoBtn} onPress={handleFillDemo} activeOpacity={0.7}>
-              <Text style={[styles.fillDemoText, { color: colors.accentBlue }]}>⚡ Auto-fill Sample Demo Credentials</Text>
+      <Modal
+        visible={!!activeInfo}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setInfoModalKey(null)}
+      >
+        <View style={[styles.modalOverlay, { backgroundColor: colors.overlayBackdrop }]}>
+          <View
+            style={[
+              styles.infoModalCard,
+              { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+            ]}
+          >
+            <Text style={[styles.infoModalTitle, { color: colors.textPrimary }]}>
+              {activeInfo?.title}
+            </Text>
+            <Text style={[styles.infoModalBody, { color: colors.textSecondary }]}>
+              {activeInfo?.body}
+            </Text>
+            <TouchableOpacity
+              style={[styles.infoConfirmBtn, { backgroundColor: colors.accentBlue }]}
+              onPress={() => setInfoModalKey(null)}
+            >
+              <Text style={styles.infoConfirmText}>Done</Text>
             </TouchableOpacity>
           </View>
         </View>
-
-        {/* Footer Links */}
-        <View style={styles.footerContainer}>
-          <View style={styles.footerLinksRow}>
-            <TouchableOpacity><Text style={[styles.footerLinkText, { color: colors.textMuted }]}>Terms & Conditions</Text></TouchableOpacity>
-            <Text style={[styles.footerDot, { color: colors.textMuted }]}>•</Text>
-            <TouchableOpacity><Text style={[styles.footerLinkText, { color: colors.textMuted }]}>Privacy Policy</Text></TouchableOpacity>
-            <Text style={[styles.footerDot, { color: colors.textMuted }]}>•</Text>
-            <TouchableOpacity><Text style={[styles.footerLinkText, { color: colors.textMuted }]}>Contact Us</Text></TouchableOpacity>
-          </View>
-          <Text style={[styles.copyrightText, { color: colors.textMuted }]}>
-            © 2026 Knapsack Network. All rights reserved.
-          </Text>
-        </View>
-      </ScrollView>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  screenContainer: {
-    flex: 1,
-  },
-  topHeader: {
+  screenContainer: { flex: 1 },
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingTop: 16,
     paddingBottom: 4,
   },
-  versionBadge: {
-    backgroundColor: 'rgba(59, 130, 246, 0.1)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  versionText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  themeToggleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+  themeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  themeToggleEmoji: {
-    fontSize: 18,
-  },
-  scrollView: {
-    flex: 1,
-  },
+  scrollView: { flex: 1 },
   contentContainer: {
-    padding: 20,
-    paddingTop: 10,
+    paddingHorizontal: 20,
+    paddingTop: 18,
     alignItems: 'center',
-    paddingBottom: 220,
   },
   brandBox: {
     alignItems: 'center',
-    marginBottom: 18,
+    marginBottom: 24,
   },
-  logoCircle: {
+  logoImage: {
     width: 60,
     height: 60,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-    shadowColor: '#3B82F6',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  logoEmoji: {
-    fontSize: 30,
+    borderRadius: 15,
+    marginBottom: 10,
   },
   title: {
     fontSize: 26,
@@ -440,205 +461,115 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
   },
   subtitle: {
-    fontSize: 12,
+    fontSize: 13,
     marginTop: 2,
     fontWeight: '500',
   },
   card: {
     width: '100%',
-    borderRadius: 24,
+    maxWidth: 440,
+    borderRadius: 20,
     padding: 20,
     borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
     shadowRadius: 12,
-    elevation: 5,
+    elevation: 3,
   },
   cardHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 14,
   },
   cardTitle: {
     fontSize: 20,
     fontWeight: '800',
-  },
-  cardDesc: {
-    fontSize: 12,
-    marginTop: 2,
-    lineHeight: 16,
+    letterSpacing: -0.3,
   },
   backToCollegeBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  backToCollegeText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  fieldHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-    marginTop: 2,
+    gap: 4,
+    paddingVertical: 4,
   },
-  selectedCollegeBadge: {
+  backToCollegeText: {
     fontSize: 12,
     fontWeight: '700',
   },
-  collegeScroll: {
+  roleSegmentWrap: {
+    flexDirection: 'row',
+    borderRadius: 11,
+    padding: 3,
     marginBottom: 14,
+  },
+  roleSegmentBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  roleSegmentText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 6,
+    marginTop: 6,
+  },
+  collegeScroll: {
+    marginBottom: 10,
   },
   collegePill: {
     borderWidth: 1.5,
-    borderRadius: 14,
+    borderRadius: 11,
     paddingHorizontal: 14,
-    paddingVertical: 9,
-    marginRight: 10,
-    minWidth: 85,
-  },
-  collegePillActive: {
-    shadowColor: '#3B82F6',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-  },
-  pillTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 4,
+    paddingVertical: 8,
+    marginRight: 8,
+    minWidth: 88,
   },
   collegePillCode: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '800',
   },
-  activeCheck: {
-    color: '#3B82F6',
-    fontSize: 12,
-    fontWeight: '900',
-  },
   collegePillCity: {
-    fontSize: 10,
-    marginTop: 2,
-    fontWeight: '500',
-  },
-  superAdminBox: {
-    marginBottom: 6,
-  },
-  label: {
     fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    marginBottom: 6,
-    marginTop: 8,
+    marginTop: 1,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1.5,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    marginBottom: 14,
-  },
-  inputIcon: {
-    fontSize: 16,
-    marginRight: 10,
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    marginBottom: 12,
   },
   input: {
     flex: 1,
-    paddingVertical: 12,
-    fontSize: 14,
-    fontWeight: '500',
+    paddingVertical: 11,
+    fontSize: 15,
   },
   eyeBtn: {
     padding: 6,
   },
-  eyeIcon: {
-    fontSize: 16,
-  },
   errorText: {
     fontSize: 12,
-    marginBottom: 10,
     fontWeight: '600',
+    marginBottom: 10,
   },
   submitBtn: {
-    borderRadius: 16,
-    paddingVertical: 15,
+    borderRadius: 12,
+    paddingVertical: 14,
     alignItems: 'center',
     marginTop: 6,
-    shadowColor: '#3B82F6',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  superSubmitBtn: {
-    backgroundColor: '#f59e0b',
-    shadowColor: '#f59e0b',
   },
   submitBtnText: {
     color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-  },
-  quickPortalSection: {
-    marginTop: 20,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    alignItems: 'center',
-  },
-  quickPortalTitle: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    marginBottom: 10,
-  },
-  quickPortalGrid: {
-    flexDirection: 'row',
-    gap: 6,
-    width: '100%',
-  },
-  quickPortalBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1.5,
-  },
-  superQuickBtn: {
-    backgroundColor: 'rgba(245, 158, 11, 0.08)',
-    borderColor: 'rgba(245, 158, 11, 0.3)',
-  },
-  superQuickBtnActive: {
-    backgroundColor: 'rgba(245, 158, 11, 0.22)',
-    borderColor: '#fbbf24',
-  },
-  quickEmoji: {
-    fontSize: 14,
-  },
-  quickText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  fillDemoBtn: {
-    marginTop: 12,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-  },
-  fillDemoText: {
-    fontSize: 11,
-    fontWeight: '600',
-    textDecorationLine: 'underline',
+    fontSize: 15,
+    fontWeight: '700',
   },
   footerContainer: {
     marginTop: 22,
@@ -647,18 +578,43 @@ const styles = StyleSheet.create({
   footerLinksRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginBottom: 6,
+    gap: 10,
   },
   footerLinkText: {
     fontSize: 12,
     fontWeight: '600',
-    textDecorationLine: 'underline',
   },
   footerDot: {
     fontSize: 12,
   },
-  copyrightText: {
-    fontSize: 10,
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: 24,
+  },
+  infoModalCard: {
+    borderRadius: 18,
+    padding: 20,
+    borderWidth: 1,
+  },
+  infoModalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    marginBottom: 8,
+  },
+  infoModalBody: {
+    fontSize: 13,
+    lineHeight: 20,
+    marginBottom: 16,
+  },
+  infoConfirmBtn: {
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  infoConfirmText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

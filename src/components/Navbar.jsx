@@ -1,12 +1,35 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import {
+  Server,
+  Building2,
+  LayoutDashboard,
+  ClipboardCheck,
+  Users,
+  Sun,
+  Moon,
+  LogOut,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import './Navbar.css';
+
+const ROLE_META = {
+  superadmin: { label: 'Super Admin', workspace: 'Platform Infrastructure', home: '/superadmin', Icon: Server },
+  admin: { label: 'College Head', workspace: 'Principal Console', home: '/admin', Icon: Building2 },
+  coordinator: { label: 'Dept. HOD', workspace: 'HOD Department Console', home: '/coordinator', Icon: Users },
+  teacher: { label: 'Faculty', workspace: 'Faculty Workspace', home: '/teacher', Icon: LayoutDashboard },
+  student: { label: 'Student', workspace: 'Student Portal', home: '/student', Icon: LayoutDashboard },
+};
 
 const Navbar = () => {
   const { user, logout, theme, toggleTheme } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+
+  if (!user) return null;
+
+  const roleMeta = ROLE_META[user.role] || { label: 'Portal', workspace: 'Portal', home: '/', Icon: LayoutDashboard };
+  const WorkspaceIcon = roleMeta.Icon;
 
   const handleLogout = () => {
     logout();
@@ -14,120 +37,89 @@ const Navbar = () => {
   };
 
   const handleHome = () => {
-    if (user?.role === 'superadmin') navigate('/superadmin');
-    else if (user?.role === 'admin') navigate('/admin');
-    else if (user?.role === 'teacher') navigate('/teacher');
-    else if (user?.role === 'student') navigate('/student');
-    else navigate('/');
+    navigate(roleMeta.home);
   };
 
-  if (!user) return null;
-
   return (
-    <nav className="navbar">
+    <header className="navbar">
       <div className="navbar-container">
-        <div className="navbar-brand" onClick={handleHome}>
-          <img src="/app-logo.png" alt="Knapsack Logo" style={{ width: 32, height: 32, borderRadius: 8, objectFit: 'contain' }} />
-          <span className="brand-name">Knap<span className="brand-accent">sack</span></span>
-          {user.selectedCollegeCode && user.role !== 'superadmin' && (
-            <span style={{
-              fontSize: '11px',
-              fontWeight: 800,
-              background: 'rgba(59, 130, 246, 0.2)',
-              color: '#60a5fa',
-              padding: '2px 8px',
-              borderRadius: '6px',
-              marginLeft: '8px'
-            }}>
-              {user.selectedCollegeCode}
+        <div className="navbar-left">
+          <button type="button" className="navbar-brand" onClick={handleHome}>
+            <img src="/app-logo.png" alt="Knapsack" className="brand-logo-img" />
+            <span className="brand-name">
+              Knap<span className="brand-accent">sack</span>
             </span>
-          )}
-        </div>
+          </button>
 
-        <div className="navbar-center">
-          {user.role === 'superadmin' && (
-            <button
-              className={`nav-link ${location.pathname === '/superadmin' ? 'active' : ''}`}
-              onClick={() => navigate('/superadmin')}
-            >
-              👑 College Servers Portal
-            </button>
-          )}
-          {user.role === 'admin' && (
-            <button
-              className={`nav-link ${location.pathname === '/admin' ? 'active' : ''}`}
-              onClick={() => navigate('/admin')}
-            >
-              🏢 College Admin Dashboard
-            </button>
-          )}
-          {user.role === 'teacher' && (
+          <span className="nav-crumb-sep" aria-hidden="true">/</span>
+
+          {user.selectedCollegeCode && user.role !== 'superadmin' && (
             <>
-              <button
-                className={`nav-link ${location.pathname === '/teacher' ? 'active' : ''}`}
-                onClick={() => navigate('/teacher')}
-              >
-                Dashboard
-              </button>
-              <button
-                className={`nav-link ${location.pathname.includes('attendance') ? 'active' : ''}`}
-                onClick={() => navigate('/attendance')}
-              >
-                Take Attendance
-              </button>
+              <span className="brand-tenant-pill">{user.selectedCollegeCode}</span>
+              <span className="nav-crumb-sep" aria-hidden="true">/</span>
             </>
           )}
-          {user.role === 'student' && (
-            <button
-              className={`nav-link ${location.pathname === '/student' ? 'active' : ''}`}
-              onClick={() => navigate('/student')}
-            >
-              My Dashboard
-            </button>
-          )}
+
+          <span className="nav-workspace-crumb">
+            <WorkspaceIcon size={14} />
+            <span>{roleMeta.workspace}</span>
+          </span>
         </div>
+
+        {user.role === 'teacher' && (
+          <nav className="navbar-center" aria-label="Primary">
+            <button
+              type="button"
+              className={`nav-link ${location.pathname === '/teacher' ? 'active' : ''}`}
+              onClick={() => navigate('/teacher')}
+            >
+              <LayoutDashboard size={14} />
+              <span>Dashboard</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-link ${location.pathname.includes('attendance') ? 'active' : ''}`}
+              onClick={() => navigate('/attendance')}
+            >
+              <ClipboardCheck size={14} />
+              <span>Mark Attendance</span>
+            </button>
+          </nav>
+        )}
 
         <div className="navbar-right">
           <button
-            className="theme-toggle-btn"
+            type="button"
+            className="nav-icon-btn"
             onClick={toggleTheme}
-            title={theme === 'dark' ? 'Switch to Light Mode ☀️' : 'Switch to Dark Mode 🌙'}
-            style={{
-              background: 'var(--bg-glass)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: '10px',
-              padding: '6px 10px',
-              color: 'var(--text-primary)',
-              cursor: 'pointer',
-              fontSize: '14px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              marginRight: '8px'
-            }}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
           >
-            {theme === 'dark' ? '🌙 Dark' : '☀️ Light'}
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
           </button>
 
           <div className="user-chip">
-            <div className="user-avatar-sm" style={{ background: user.role === 'superadmin' ? '#f59e0b' : user.role === 'admin' ? '#3b82f6' : undefined }}>
-              {user.name?.charAt(0).toUpperCase()}
+            <div className="user-avatar-sm">
+              {(user.name || 'U').charAt(0).toUpperCase()}
             </div>
             <div className="user-info">
-              <span className="user-name-sm">{user.name?.split(' ')[0]}</span>
-              <span className="user-role-sm">
-                {user.role === 'superadmin' ? '👑 Main Admin' : user.role === 'admin' ? '🏢 College Admin' : user.role === 'teacher' ? '👨‍🏫 Teacher' : '👨‍🎓 Student'}
-              </span>
+              <span className="user-name-sm">{user.name?.split(' ')[0] || 'User'}</span>
+              <span className="user-role-sm">{roleMeta.label}</span>
             </div>
           </div>
-          <button className="logout-btn" onClick={handleLogout} title="Logout">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
+
+          <button
+            type="button"
+            className="logout-btn"
+            onClick={handleLogout}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            <LogOut size={16} />
           </button>
         </div>
       </div>
-    </nav>
+    </header>
   );
 };
 

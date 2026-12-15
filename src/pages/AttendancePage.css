@@ -4,12 +4,11 @@
 
 /* Header */
 .att-header {
-  background: rgba(6, 11, 24, 0.9);
+  background: var(--bg-card);
   border-bottom: 1px solid var(--border-subtle);
-  backdrop-filter: blur(20px);
   padding: 20px 0 0;
   position: sticky;
-  top: 64px;
+  top: 60px;
   z-index: 50;
 }
 
@@ -29,12 +28,16 @@
 }
 
 .back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: var(--bg-glass);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   padding: 8px 14px;
   border-radius: var(--radius-md);
   font-size: 0.85rem;
+  font-weight: 600;
   cursor: pointer;
   transition: all 0.2s;
   font-family: 'Inter', sans-serif;
@@ -158,7 +161,8 @@
   left: 14px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 0.9rem;
+  color: var(--text-muted);
+  pointer-events: none;
 }
 
 .search-input {
@@ -171,14 +175,17 @@
 }
 
 .bulk-btn {
-  padding: 10px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
   border-radius: var(--radius-md);
   font-family: 'Inter', sans-serif;
   font-size: 0.82rem;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s ease;
-  border: 1.5px solid;
+  border: 1px solid;
 }
 
 .present-bulk {
@@ -257,10 +264,10 @@
   bottom: 0;
   left: 0;
   right: 0;
-  background: rgba(6, 11, 24, 0.95);
+  background: var(--bg-card);
   border-top: 1px solid var(--border-subtle);
-  backdrop-filter: blur(20px);
-  padding: 14px 24px;
+  box-shadow: var(--shadow-md);
+  padding: 12px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -274,6 +281,9 @@
 }
 
 .summary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 0.85rem;
   font-weight: 600;
   padding: 6px 14px;
@@ -325,6 +335,10 @@
 .preview-stat-card:not(.present-stat):not(.absent-stat) .preview-stat-num { color: var(--accent-blue); }
 
 .preview-stat-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   font-size: 0.82rem;
   color: var(--text-secondary);
   margin-top: 4px;

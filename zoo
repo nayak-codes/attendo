@@ -9,3 +9,7 @@ running command Andrioid  :
    npx expo start --go
 Running command :
    npx expo start
+
+
+Note : mobile lo velli start cheyali server 
+      cd /smart-attendence/mobile

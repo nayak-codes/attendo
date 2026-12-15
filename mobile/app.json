@@ -3,19 +3,14 @@
     "name": "Knapsack",
     "slug": "smart-attendance",
     "version": "1.0.0",
-    "extra": {
-      "eas": {
-        "projectId": "06547ed3-537c-4cdd-a131-13e2924d3a3f"
-      }
-    },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true
     },
     "android": {
-      "package": "com.balajimaharajsorganization.smartattendance",
+      "package": "com.knapsack.io",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#060B18"
@@ -31,10 +26,15 @@
         {
           "image": "./assets/splash.png",
           "resizeMode": "contain",
-          "backgroundColor": "#060B18"
+          "backgroundColor": "#F4F6FA"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "b546b35e-1b52-4f2d-919e-efa792fac011"
+      }
+    },
+    "owner": "lucky-codes"
   }
 }
-

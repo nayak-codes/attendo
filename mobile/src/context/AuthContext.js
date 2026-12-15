@@ -1,8 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { db, collection, addDoc, onSnapshot } from '../firebase/firebaseConfig';
+import { db, collection, doc, addDoc, deleteDoc, getDocs, query, where, onSnapshot } from '../firebase/firebaseConfig';
 import { loginUser } from '../firebase/authService';
-import { seedDatabaseIfEmpty } from '../firebase/seedService';
-import { MOCK_COLLEGES } from '../data/mockData';
 import { getUserSession, saveUserSession, clearUserSession } from '../utils/storage';
 
 const AuthContext = createContext(null);
@@ -10,13 +8,10 @@ export const useAuth = () => useContext(AuthContext);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
-  const [colleges, setColleges] = useState(MOCK_COLLEGES);
+  const [colleges, setColleges] = useState([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    // Seed Firestore database if empty on app launch
-    seedDatabaseIfEmpty();
-
     // Restore saved session on launch asynchronously via AsyncStorage
     const restoreUserSession = async () => {
       try {
@@ -32,21 +27,14 @@ export const AuthProvider = ({ children }) => {
 
     try {
       const unsub = onSnapshot(collection(db, 'colleges'), (snapshot) => {
-        if (!snapshot.empty) {
-          const fetched = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-          const map = new Map();
-          fetched.forEach(f => {
-            if (f.code) map.set(f.code.toUpperCase(), f);
-          });
-          MOCK_COLLEGES.forEach(m => {
-            if (!map.has(m.code.toUpperCase())) {
-              map.set(m.code.toUpperCase(), m);
-            }
-          });
-          setColleges(Array.from(map.values()));
-        }
+        const fetched = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        const map = new Map();
+        fetched.forEach(f => {
+          if (f.code) map.set(f.code.toUpperCase(), f);
+        });
+        setColleges(Array.from(map.values()));
       }, err => {
-        console.warn('Colleges snapshot fallback in mobile:', err.message);
+        console.warn('Colleges snapshot error in mobile:', err.message);
       });
       return () => unsub();
     } catch (e) {
@@ -57,12 +45,13 @@ export const AuthProvider = ({ children }) => {
   const addCollege = async (collegeData) => {
     const { adminId, adminPassword, ...colInfo } = collegeData;
     const finalAdminId = adminId || `${colInfo.code}-ADMIN`;
-    const finalAdminPass = adminPassword || 'admin123';
+    const finalAdminPass = adminPassword || '';
 
     try {
       const docRef = await addDoc(collection(db, 'colleges'), {
         ...colInfo,
         adminId: finalAdminId,
+        adminPassword: finalAdminPass,
         status: 'Active',
         createdAt: new Date().toISOString()
       });
@@ -77,7 +66,7 @@ export const AuthProvider = ({ children }) => {
         createdAt: new Date().toISOString()
       });
 
-      const newCol = { id: docRef.id, ...colInfo, adminId: finalAdminId, status: 'Active' };
+      const newCol = { id: docRef.id, ...colInfo, adminId: finalAdminId, adminPassword: finalAdminPass, status: 'Active' };
       setColleges(prev => {
         const map = new Map();
         [...prev, newCol].forEach(c => {
@@ -87,15 +76,32 @@ export const AuthProvider = ({ children }) => {
       });
       return { success: true, id: docRef.id };
     } catch (e) {
-      const newCol = { id: 'col_' + Date.now(), ...colInfo, adminId: finalAdminId, status: 'Active' };
-      setColleges(prev => {
-        const map = new Map();
-        [...prev, newCol].forEach(c => {
-          if (c.code) map.set(c.code.toUpperCase(), c);
-        });
-        return Array.from(map.values());
-      });
-      return { success: true, local: true };
+      return { success: false, error: e.message };
+    }
+  };
+
+  const deleteCollege = async (collegeId, collegeCode) => {
+    try {
+      if (collegeId && !String(collegeId).startsWith('col_')) {
+        await deleteDoc(doc(db, 'colleges', collegeId));
+      }
+      if (collegeCode) {
+        const snap = await getDocs(
+          query(collection(db, 'colleges'), where('code', '==', collegeCode.toUpperCase()))
+        );
+        await Promise.all(snap.docs.map((d) => deleteDoc(doc(db, 'colleges', d.id))));
+      }
+      setColleges((prev) =>
+        prev.filter((c) => {
+          const sameId = collegeId && c.id === collegeId;
+          const sameCode =
+            collegeCode && (c.code || '').toUpperCase() === collegeCode.toUpperCase();
+          return !sameId && !sameCode;
+        })
+      );
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
     }
   };
 
@@ -104,7 +110,7 @@ export const AuthProvider = ({ children }) => {
 
     // Super Admin login check
     if (role === 'superadmin' || collegeId.toUpperCase() === 'SUPERADMIN') {
-      if (password === 'superadmin123' || password === 'admin123') {
+      if (password === 'superadmin123') {
         const superUser = {
           uid: 'SUPERADMIN',
           collegeId: 'SUPERADMIN',
@@ -122,12 +128,12 @@ export const AuthProvider = ({ children }) => {
     }
 
     try {
-      const result = await loginUser(collegeId, password, role);
+      const result = await loginUser(collegeId, password, role, selectedCollegeCode);
       if (result.success) {
         const u = {
           ...result.user,
           role,
-          selectedCollegeCode: selectedCollegeCode || result.user.collegeCode || 'VJIT'
+          selectedCollegeCode: selectedCollegeCode || result.user.collegeCode || ''
         };
         setUser(u);
         await saveUserSession(u);
@@ -145,7 +151,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, colleges, addCollege, loading }}>
+    <AuthContext.Provider value={{ user, login, logout, colleges, addCollege, deleteCollege, loading }}>
       {children}
     </AuthContext.Provider>
   );
