@@ -18,6 +18,7 @@ import {
   Pencil,
   ArrowRight,
   Clock,
+  Upload,
 } from 'lucide-react';
 import { db, collection, doc, query, where, onSnapshot } from '../../firebase';
 import {
@@ -26,6 +27,7 @@ import {
   getTeacherSectionAllocation,
 } from '../../utils/sectionAllocations';
 import FacultyProfileModal from '../../components/FacultyProfileModal';
+import StudentBulkImportModal from '../../components/StudentBulkImportModal';
 import './SectionAnalytics.css';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -48,6 +50,8 @@ const SectionAnalytics = ({
   const [selectedFacultyProfile, setSelectedFacultyProfile] = useState(null);
   const [searchStudent, setSearchStudent] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'critical' | 'warning' | 'good' | 'fresh'
+  const [showBulkImportModal, setShowBulkImportModal] = useState(false);
+  const [importToast, setImportToast] = useState('');
 
   // Load students in this section & year
   useEffect(() => {
@@ -707,16 +711,25 @@ const SectionAnalytics = ({
                           {students.length === 0 ? (
                             <div className="sa-split-empty">
                               <p>No students enrolled in {section.displayName} ({section.year}) yet.</p>
-                              <button
-                                type="button"
-                                className="sa-inline-cta"
-                                onClick={() => {
-                                  onClose();
-                                  if (onNavigateTab) onNavigateTab('students', section.displayName);
-                                }}
-                              >
-                                <Plus size={13} /> Enroll Student
-                              </button>
+                              <div className="sa-inline-actions">
+                                <button
+                                  type="button"
+                                  className="sa-inline-cta secondary"
+                                  onClick={() => setShowBulkImportModal(true)}
+                                >
+                                  <Upload size={13} /> Upload CSV / Excel
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sa-inline-cta"
+                                  onClick={() => {
+                                    onClose();
+                                    if (onNavigateTab) onNavigateTab('students', section.displayName);
+                                  }}
+                                >
+                                  <Plus size={13} /> Enroll Manual
+                                </button>
+                              </div>
                             </div>
                           ) : (
                             <div className="sa-mini-list">
@@ -752,6 +765,38 @@ const SectionAnalytics = ({
               {/* STUDENTS TAB */}
               {activeView === 'students' && (
                 <div className="sa-students-view">
+                  <div className="sa-students-actions-bar">
+                    <span className="sa-students-actions-hint">
+                      Add students manually or import a CSV / Excel roster into <strong>{section.displayName}</strong>
+                    </span>
+                    <div className="sa-inline-actions">
+                      <button
+                        type="button"
+                        className="sa-inline-cta secondary"
+                        onClick={() => setShowBulkImportModal(true)}
+                      >
+                        <Upload size={13} /> Upload CSV / Excel
+                      </button>
+                      <button
+                        type="button"
+                        className="sa-inline-cta"
+                        onClick={() => {
+                          onClose();
+                          if (onNavigateTab) onNavigateTab('students', section.displayName);
+                        }}
+                      >
+                        <Plus size={13} /> Enroll Student
+                      </button>
+                    </div>
+                  </div>
+
+                  {importToast && (
+                    <div className="sa-import-toast" role="status">
+                      <CheckCircle2 size={14} />
+                      <span>{importToast}</span>
+                    </div>
+                  )}
+
                   <div className="sa-student-controls">
                     <div className="sa-search-input-wrap">
                       <Search size={14} className="sa-search-icon" />
@@ -1142,6 +1187,26 @@ const SectionAnalytics = ({
                 }
               : undefined
           }
+        />
+      )}
+
+      {showBulkImportModal && (
+        <StudentBulkImportModal
+          isOpen={showBulkImportModal}
+          onClose={() => setShowBulkImportModal(false)}
+          adminCollegeCode={adminCollegeCode}
+          lockedDepartment={section.department || ''}
+          initialSection={section.sectionLetter || section.displayName || 'A'}
+          initialYear={section.year || ''}
+          sections={[section]}
+          existingStudents={students}
+          onImported={({ enrolledCount, updatedCount }) => {
+            const parts = [];
+            if (enrolledCount > 0) parts.push(`enrolled ${enrolledCount}`);
+            if (updatedCount > 0) parts.push(`updated ${updatedCount}`);
+            setImportToast(`${section.displayName}: ${parts.join(', ')} student(s) imported.`);
+            setTimeout(() => setImportToast(''), 4500);
+          }}
         />
       )}
     </motion.div>

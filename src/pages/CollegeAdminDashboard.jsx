@@ -20,6 +20,7 @@ import {
   List,
   Eye,
   LayoutDashboard,
+  Upload,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -39,6 +40,7 @@ import TimetableBuilder from './admin/TimetableBuilder';
 import AttendanceOverview from './admin/AttendanceOverview';
 import FacultySectionAllocator from '../components/FacultySectionAllocator';
 import FacultyProfileModal from '../components/FacultyProfileModal';
+import StudentBulkImportModal from '../components/StudentBulkImportModal';
 import { buildTeacherAllocationPayload } from '../utils/sectionAllocations';
 import './CollegeAdminDashboard.css';
 
@@ -85,6 +87,7 @@ const CollegeAdminDashboard = () => {
   // Modals
   const [showAddTeacherModal, setShowAddTeacherModal] = useState(false);
   const [showAddStudentModal, setShowAddStudentModal] = useState(false);
+  const [showBulkImportModal, setShowBulkImportModal] = useState(false);
   const [showAddCoordModal, setShowAddCoordModal] = useState(false);
   const [assignModalTeacher, setAssignModalTeacher] = useState(null);
   const [profileTeacher, setProfileTeacher] = useState(null);
@@ -454,9 +457,22 @@ const CollegeAdminDashboard = () => {
                 </button>
               )}
               {activeTab === 'students' && (
-                <button className="btn-primary-add student-btn" onClick={() => setShowAddStudentModal(true)}>
-                  <Plus size={15} /> Enroll Student
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn-secondary-add"
+                    onClick={() => setShowBulkImportModal(true)}
+                  >
+                    <Upload size={15} /> Import CSV / Excel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary-add student-btn"
+                    onClick={() => setShowAddStudentModal(true)}
+                  >
+                    <Plus size={15} /> Enroll Student
+                  </button>
+                </>
               )}
             </div>
           </header>
@@ -763,7 +779,25 @@ const CollegeAdminDashboard = () => {
           {activeTab === 'students' && (
             filteredStudents.length === 0 ? (
               <div className="empty-state">
-                No students found. Click &ldquo;Enroll Student&rdquo; above to add students.
+                <div>
+                  No students found. Enroll a single student manually or upload a CSV / Excel sheet.
+                </div>
+                <div className="empty-state-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary-add"
+                    onClick={() => setShowBulkImportModal(true)}
+                  >
+                    <Upload size={15} /> Import CSV / Excel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary-add student-btn"
+                    onClick={() => setShowAddStudentModal(true)}
+                  >
+                    <Plus size={15} /> Enroll Student
+                  </button>
+                </div>
               </div>
             ) : studentViewMode === 'table' ? (
               <div className="admin-table-card">
@@ -941,14 +975,53 @@ const CollegeAdminDashboard = () => {
         )}
       </AnimatePresence>
 
+      {/* BULK STUDENT CSV / EXCEL IMPORT MODAL */}
+      <AnimatePresence>
+        {showBulkImportModal && (
+          <StudentBulkImportModal
+            isOpen={showBulkImportModal}
+            onClose={() => setShowBulkImportModal(false)}
+            adminCollegeCode={adminCollegeCode}
+            lockedDepartment=""
+            sections={sections}
+            existingStudents={students}
+            onImported={({ enrolledCount, updatedCount, createdSectionsCount }) => {
+              const parts = [];
+              if (enrolledCount > 0) parts.push(`enrolled ${enrolledCount}`);
+              if (updatedCount > 0) parts.push(`updated ${updatedCount}`);
+              const secNote =
+                createdSectionsCount > 0
+                  ? ` and created ${createdSectionsCount} section(s)`
+                  : '';
+              triggerToast(`Successfully ${parts.join(', ')} student(s)${secNote}`);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
       {/* ADD STUDENT MODAL */}
       <AnimatePresence>
         {showAddStudentModal && (
           <div className="modal-overlay">
             <motion.div className="modal-content" initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}>
               <div className="modal-header">
-                <h2><GraduationCap size={18} /> Enroll New Student</h2>
+                <h2><GraduationCap size={18} /> Enroll Students</h2>
                 <button className="close-btn" onClick={() => setShowAddStudentModal(false)} aria-label="Close"><X size={16} /></button>
+              </div>
+              <div className="student-modal-mode-bar" role="tablist">
+                <button type="button" className="student-mode-tab active">
+                  <Plus size={14} /> Manual (Single)
+                </button>
+                <button
+                  type="button"
+                  className="student-mode-tab"
+                  onClick={() => {
+                    setShowAddStudentModal(false);
+                    setShowBulkImportModal(true);
+                  }}
+                >
+                  <Upload size={14} /> Upload CSV / Excel
+                </button>
               </div>
               <form onSubmit={handleAddStudentSubmit} className="modal-form">
                 <div className="form-group">
