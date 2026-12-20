@@ -15,19 +15,30 @@ import { Ionicons } from '@expo/vector-icons';
 import HeaderBar from '../components/HeaderBar';
 import BottomNavBar from '../components/BottomNavBar';
 import BrandWatermark from '../components/BrandWatermark';
+import TeacherCampusModal from '../components/campus/TeacherCampusModal';
 import { useAuth } from '../context/AuthContext';
 import { useAttendance } from '../context/AttendanceContext';
 import { useTheme } from '../context/ThemeContext';
-import { MOCK_SUBJECTS, MOCK_SESSIONS, MOCK_YEARS } from '../data/mockData';
+import { MOCK_SESSIONS, MOCK_YEARS } from '../data/mockData';
 import {
+  FACULTY_CUTOFF_LABEL,
   canEditAttendanceSession,
+  canMarkAttendanceSlot,
   formatRemainingEditTime,
+  getLocalDateString,
   getSessionSubmittedAtMs,
 } from '../utils/attendancePolicy';
 
-const today = new Date().toISOString().split('T')[0];
 const WEEK_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const EMPTY_FACULTY_SCHEDULE = WEEK_DAYS.map((day) => ({ day, classes: [] }));
+
+const isCellAssignedToTeacher = (cell, tIds, tName) => {
+  if (!cell || !cell.subject) return false;
+  const idMatch = cell.teacherId && tIds.has(String(cell.teacherId).trim());
+  const nameMatch =
+    cell.teacherName && tName && String(cell.teacherName).toLowerCase().trim() === tName;
+  return Boolean(idMatch || nameMatch);
+};
 
 export default function TeacherDashboardScreen({ onNavigate }) {
   const insets = useSafeAreaInsets();
@@ -40,75 +51,181 @@ export default function TeacherDashboardScreen({ onNavigate }) {
     subscribeToSection,
     subscribeToSubjectAttendance,
     getAttendanceBySessionId,
+    sendStudentAlert,
     timetables,
     collegeConfig,
   } = useAttendance();
   const { colors, themeMode, toggleTheme } = useTheme();
 
-  const assignedSections = useMemo(() => {
-    if (Array.isArray(user?.sectionAllocations) && user.sectionAllocations.length > 0) {
-      const allocSecs = [...new Set(user.sectionAllocations.map((a) => a.section).filter(Boolean))];
-      if (allocSecs.length > 0) return allocSecs;
-    }
-    return user?.assignedSections && user.assignedSections.length > 0
-      ? user.assignedSections
-      : user?.sections && user.sections.length > 0
-      ? user.sections
-      : user?.section
-      ? Array.isArray(user.section)
-        ? user.section
-        : String(user.section)
-            .replace(/CSE\s*\d*-?/gi, '')
-            .split(/[\s,]+/)
-            .filter(Boolean)
-      : ['A', 'B'];
-  }, [user]);
+  const allocatedClasses = useMemo(() => {
+    const list = [];
+    const seen = new Set();
 
-  const assignedSubjects = useMemo(() => {
-    if (Array.isArray(user?.sectionAllocations) && user.sectionAllocations.length > 0) {
-      const allocSubjs = [
-        ...new Set(
-          user.sectionAllocations.flatMap((a) => a.subjects || []).filter(Boolean)
-        ),
-      ];
-      if (allocSubjs.length > 0) return allocSubjs;
-    }
-    return user?.assignedSubjects && user.assignedSubjects.length > 0
-      ? user.assignedSubjects
-      : user?.subject
-      ? Array.isArray(user.subject)
-        ? user.subject
-        : [user.subject]
-      : ['Operating Systems', 'Data Structures'];
-  }, [user]);
+    const pushClass = (dept, year, sectionName, subject) => {
+      const secClean = String(sectionName || '').trim();
+      const yrClean = String(year || '').trim() || '3rd Year';
+      const subClean = String(subject || '').trim();
+      if (!secClean || !subClean) return;
+      const key = `${secClean.toUpperCase()}_${yrClean.toUpperCase()}_${subClean.toUpperCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push({
+        key,
+        department: String(dept || user?.department || 'CSE').toUpperCase().trim(),
+        year: yrClean,
+        section: secClean,
+        subject: subClean,
+      });
+    };
+
+    const tIds = new Set(
+      [user?.id, user?.uid, user?.collegeId].filter(Boolean).map((v) => String(v).trim())
+    );
+    const tName = String(user?.name || '').toLowerCase().trim();
+
+    (timetables || []).forEach((tt) => {
+      const schedule = tt?.schedule || {};
+      Object.values(schedule).forEach((entry) => {
+        const cells = Array.isArray(entry)
+          ? entry
+          : entry && typeof entry === 'object'
+          ? [entry]
+          : [];
+        cells.forEach((cell) => {
+          if (isCellAssignedToTeacher(cell, tIds, tName)) {
+            pushClass(tt.department || user?.department, tt.year, tt.section, cell.subject);
+          }
+        });
+      });
+    });
+
+    return list;
+  }, [user, timetables]);
+
+  const assignedSections = useMemo(
+    () => [...new Set(allocatedClasses.map((c) => c.section).filter(Boolean))],
+    [allocatedClasses]
+  );
+
+  const assignedSubjects = useMemo(
+    () => [...new Set(allocatedClasses.map((c) => c.subject).filter(Boolean))],
+    [allocatedClasses]
+  );
 
   const [activeBottomTab, setActiveBottomTab] = useState('home');
 
   const [form, setForm] = useState({
     department: user?.department || 'CSE',
-    year: '3rd Year',
-    section: assignedSections[0] || 'A',
-    subject: assignedSubjects[0] || MOCK_SUBJECTS[0],
+    year: allocatedClasses[0]?.year || '3rd Year',
+    section: assignedSections[0] || '',
+    subject: assignedSubjects[0] || '',
     session: MOCK_SESSIONS[0],
-    date: today,
+    date: getLocalDateString(),
   });
 
-  const [analysisSubject, setAnalysisSubject] = useState(
-    assignedSubjects[0] || 'Operating Systems'
-  );
-  const [analysisSection, setAnalysisSection] = useState(assignedSections[0] || 'A');
+  const [analysisSubject, setAnalysisSubject] = useState('');
+  const [analysisSection, setAnalysisSection] = useState('');
+  const [analysisYear, setAnalysisYear] = useState('');
   const [analysisFilter, setAnalysisFilter] = useState('all');
   const [alertSentMap, setAlertSentMap] = useState({});
   const [toastMessage, setToastMessage] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [campusModalTool, setCampusModalTool] = useState(null);
+
+  const effectiveAnalysisSubject = assignedSubjects.includes(analysisSubject)
+    ? analysisSubject
+    : assignedSubjects[0] || '';
+
+  const analysisAllocOptions = useMemo(() => {
+    if (!effectiveAnalysisSubject) return [];
+    const matched = allocatedClasses.filter(
+      (c) => c.subject.toLowerCase() === effectiveAnalysisSubject.toLowerCase()
+    );
+    const seen = new Set();
+    return matched.filter((row) => {
+      const k = `${row.section.toUpperCase()}__${row.year.toUpperCase()}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [allocatedClasses, effectiveAnalysisSubject]);
+
+  const matchedAnalysisAlloc =
+    analysisAllocOptions.find(
+      (o) =>
+        o.section === analysisSection &&
+        (!analysisYear || o.year === analysisYear)
+    ) ||
+    analysisAllocOptions[0] ||
+    null;
+
+  const effectiveAnalysisSection =
+    matchedAnalysisAlloc?.section || assignedSections[0] || '';
+  const effectiveAnalysisYear = matchedAnalysisAlloc?.year || '';
+
+  const formYears = useMemo(() => {
+    const yrs = [...new Set(allocatedClasses.map((c) => c.year).filter(Boolean))];
+    return yrs.length > 0 ? yrs : MOCK_YEARS;
+  }, [allocatedClasses]);
+
+  const effectiveFormYear = formYears.includes(form.year) ? form.year : formYears[0] || '3rd Year';
+
+  const formSections = useMemo(() => {
+    if (allocatedClasses.length === 0) return assignedSections;
+    const byYear = [
+      ...new Set(
+        allocatedClasses
+          .filter((c) => c.year === effectiveFormYear)
+          .map((c) => c.section)
+          .filter(Boolean)
+      ),
+    ];
+    return byYear.length > 0 ? byYear : assignedSections;
+  }, [allocatedClasses, effectiveFormYear, assignedSections]);
+
+  const effectiveFormSection = formSections.includes(form.section)
+    ? form.section
+    : formSections[0] || '';
+
+  const formSubjects = useMemo(() => {
+    if (allocatedClasses.length === 0) return assignedSubjects;
+    const matched = [
+      ...new Set(
+        allocatedClasses
+          .filter(
+            (c) =>
+              c.section === effectiveFormSection &&
+              (!effectiveFormYear || c.year === effectiveFormYear)
+          )
+          .map((c) => c.subject)
+          .filter(Boolean)
+      ),
+    ];
+    return matched.length > 0 ? matched : assignedSubjects;
+  }, [allocatedClasses, effectiveFormSection, effectiveFormYear, assignedSubjects]);
+
+  const effectiveFormSubject = formSubjects.includes(form.subject)
+    ? form.subject
+    : formSubjects[0] || '';
+
+  const effectiveFormDept =
+    allocatedClasses.find(
+      (c) =>
+        c.section === effectiveFormSection &&
+        c.subject === effectiveFormSubject &&
+        (!effectiveFormYear || c.year === effectiveFormYear)
+    )?.department ||
+    user?.department ||
+    'CSE';
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
 
+  const today = getLocalDateString(nowMs);
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const currentRealDay = dayNames[new Date().getDay()];
+  const currentRealDay = dayNames[new Date(nowMs).getDay()];
   const activeTodayName = currentRealDay === 'Sunday' ? 'Monday' : currentRealDay;
 
   const [selectedScheduleDay, setSelectedScheduleDay] = useState(activeTodayName);
@@ -153,6 +270,11 @@ export default function TeacherDashboardScreen({ onNavigate }) {
       }
     }
 
+    const tIds = new Set(
+      [user?.id, user?.uid, user?.collegeId].filter(Boolean).map((v) => String(v).trim())
+    );
+    const tName = String(user?.name || '').toLowerCase().trim();
+
     let hasCustom = false;
     const res = WEEK_DAYS.map((dayName) => {
       const classes = [];
@@ -161,17 +283,7 @@ export default function TeacherDashboardScreen({ onNavigate }) {
         const schedule = tt.schedule || {};
         const dayCells = schedule[dayName] || [];
         dayCells.forEach((cell) => {
-          const hasExplicitTeacher = Boolean(cell.teacherId || cell.teacherName);
-          const isMyClass =
-            (cell.teacherId &&
-              (cell.teacherId === user?.id ||
-                cell.teacherId === user?.uid ||
-                cell.teacherId === user?.collegeId)) ||
-            (cell.teacherName &&
-              user?.name &&
-              cell.teacherName.toLowerCase().trim() === user.name.toLowerCase().trim()) ||
-            (!hasExplicitTeacher && assignedSubjects.includes(cell.subject));
-          if (isMyClass && cell.subject) {
+          if (isCellAssignedToTeacher(cell, tIds, tName)) {
             hasCustom = true;
             classes.push({
               time: timelineMap[cell.period] || `Period ${cell.period}`,
@@ -190,12 +302,14 @@ export default function TeacherDashboardScreen({ onNavigate }) {
     });
 
     return hasCustom ? res : EMPTY_FACULTY_SCHEDULE;
-  }, [timetables, collegeConfig, user, assignedSubjects]);
+  }, [timetables, collegeConfig, user]);
 
   const [timetableData, setTimetableData] = useState(EMPTY_FACULTY_SCHEDULE);
 
   const activeScheduleData =
     timetables && timetables.length > 0 ? liveFirestoreSchedule : timetableData;
+
+  const isViewingToday = selectedScheduleDay === currentRealDay;
 
   const activeDaySchedule =
     (activeScheduleData.find((d) => d.day === selectedScheduleDay) || { classes: [] }).classes;
@@ -285,6 +399,14 @@ export default function TeacherDashboardScreen({ onNavigate }) {
   };
 
   const handleMarkAttendanceForClass = async (cls) => {
+    if (!isViewingToday) {
+      Alert.alert(
+        'Not Scheduled Today',
+        `You can only mark attendance for ${currentRealDay}'s classes.`
+      );
+      return;
+    }
+
     const existingSession = getExistingSessionForClass(cls);
     const baseSessionInfo = {
       ...form,
@@ -306,14 +428,30 @@ export default function TeacherDashboardScreen({ onNavigate }) {
       });
       if (!access.allowed) {
         Alert.alert(
-          'Edit Window Expired',
-          'Attendance can only be edited by faculty within 10 hours of submission. Contact your Admin for changes.'
+          'Edit Window Closed',
+          access.message ||
+            `Same-day attendance edits close at ${FACULTY_CUTOFF_LABEL}. Contact your Admin for changes.`
         );
         return;
       }
       const editPayload = await buildEditableSessionPayload(existingSession, baseSessionInfo);
       setForm(editPayload);
       onNavigate('Attendance', editPayload);
+      return;
+    }
+
+    const slotAccess = canMarkAttendanceSlot({
+      date: today,
+      slotTime: cls.time,
+      role: user?.role || 'teacher',
+      nowMs,
+    });
+    if (!slotAccess.allowed) {
+      Alert.alert(
+        slotAccess.reason === 'before_class_time' ? 'Class Not Started Yet' : 'Attendance Closed',
+        slotAccess.message ||
+          `Attendance is open from class start time until ${FACULTY_CUTOFF_LABEL}.`
+      );
       return;
     }
 
@@ -328,43 +466,78 @@ export default function TeacherDashboardScreen({ onNavigate }) {
     onNavigate('Attendance', freshInfo);
   };
 
-  const handleOpenManualSession = async () => {
+  const manualMatchSession = useMemo(() => {
     const allSessions = [...sessions, ...liveTeacherSessions];
-    const match = allSessions.find(
-      (s) =>
-        s.date === form.date &&
-        String(s.section || '').replace(/.*-/, '').toLowerCase().trim() ===
-          String(form.section || '').replace(/.*-/, '').toLowerCase().trim() &&
-        String(s.subject || '').toLowerCase().trim() ===
-          String(form.subject || '').toLowerCase().trim() &&
-        String(s.session || '').toLowerCase().trim() ===
-          String(form.session || '').toLowerCase().trim()
+    const targetDate = today;
+    return (
+      allSessions.find(
+        (s) =>
+          s.date === targetDate &&
+          String(s.section || '').replace(/.*-/, '').toLowerCase().trim() ===
+            String(effectiveFormSection || '').replace(/.*-/, '').toLowerCase().trim() &&
+          String(s.subject || '').toLowerCase().trim() ===
+            String(effectiveFormSubject || '').toLowerCase().trim() &&
+          String(s.session || '').toLowerCase().trim() ===
+            String(form.session || '').toLowerCase().trim()
+      ) || null
     );
+  }, [sessions, liveTeacherSessions, today, effectiveFormSection, effectiveFormSubject, form.session]);
 
-    if (match) {
-      const access = canEditAttendanceSession({
-        session: match,
-        role: user?.role || 'teacher',
-        nowMs,
-      });
-      if (!access.allowed) {
+  const manualSlotAccess = useMemo(() => {
+    const role = user?.role || 'teacher';
+    if (manualMatchSession) {
+      return canEditAttendanceSession({ session: manualMatchSession, role, nowMs });
+    }
+    return canMarkAttendanceSlot({ date: today, slotTime: form.session, role, nowMs });
+  }, [manualMatchSession, user?.role, today, form.session, nowMs]);
+
+  const handleOpenManualSession = async () => {
+    if (!effectiveFormSection || !effectiveFormSubject) {
+      Alert.alert(
+        'No Classes Assigned',
+        'No section or subject is allocated to your account yet. Contact your HOD or College Admin.'
+      );
+      return;
+    }
+
+    const sessionPayloadBase = {
+      ...form,
+      department: effectiveFormDept,
+      year: effectiveFormYear,
+      section: effectiveFormSection,
+      subject: effectiveFormSubject,
+      date: today,
+      collegeCode: user?.selectedCollegeCode || user?.collegeCode || '',
+    };
+
+    if (manualMatchSession) {
+      if (!manualSlotAccess.allowed) {
         Alert.alert(
-          'Edit Window Expired',
-          'This session was submitted more than 10 hours ago. Only an Admin can modify it now.'
+          'Edit Window Closed',
+          manualSlotAccess.message ||
+            `Same-day attendance edits close at ${FACULTY_CUTOFF_LABEL}. Contact your Admin for changes.`
         );
         return;
       }
-      const editPayload = await buildEditableSessionPayload(match, {
-        ...form,
-        collegeCode: user?.selectedCollegeCode || user?.collegeCode || '',
-      });
+      const editPayload = await buildEditableSessionPayload(
+        manualMatchSession,
+        sessionPayloadBase
+      );
       onNavigate('Attendance', editPayload);
       return;
     }
 
+    if (!manualSlotAccess.allowed) {
+      Alert.alert(
+        manualSlotAccess.reason === 'before_class_time' ? 'Slot Not Open Yet' : 'Attendance Closed',
+        manualSlotAccess.message ||
+          `Attendance can only be marked once the class starts and until ${FACULTY_CUTOFF_LABEL}.`
+      );
+      return;
+    }
+
     onNavigate('Attendance', {
-      ...form,
-      collegeCode: user?.selectedCollegeCode || user?.collegeCode || '',
+      ...sessionPayloadBase,
       existingSessionId: null,
       existingAttendance: {},
       attendanceList: [],
@@ -373,6 +546,22 @@ export default function TeacherDashboardScreen({ onNavigate }) {
   };
 
   const renderClassAction = (item) => {
+    if (!isViewingToday) {
+      return (
+        <View
+          style={[
+            styles.lockedStatusPill,
+            { backgroundColor: colors.bgGlass, borderColor: colors.borderSubtle },
+          ]}
+        >
+          <Ionicons name="calendar-outline" size={12} color={colors.textMuted} />
+          <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
+            {selectedScheduleDay.slice(0, 3)} Only
+          </Text>
+        </View>
+      );
+    }
+
     const existingSession = getExistingSessionForClass(item);
     const isCompleted = !!existingSession;
     const presentCount =
@@ -382,13 +571,48 @@ export default function TeacherDashboardScreen({ onNavigate }) {
         0);
 
     if (!isCompleted) {
+      const slotAccess = canMarkAttendanceSlot({
+        date: today,
+        slotTime: item.time,
+        role: user?.role || 'teacher',
+        nowMs,
+      });
+
+      if (!slotAccess.allowed) {
+        const isBefore = slotAccess.reason === 'before_class_time';
+        return (
+          <TouchableOpacity
+            style={[
+              styles.lockedStatusPill,
+              { backgroundColor: colors.bgGlass, borderColor: colors.borderSubtle },
+            ]}
+            onPress={() => handleMarkAttendanceForClass(item)}
+            activeOpacity={0.75}
+          >
+            <Ionicons
+              name={isBefore ? 'time-outline' : 'lock-closed-outline'}
+              size={12}
+              color={colors.textMuted}
+            />
+            <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>
+              {isBefore ? `Opens ${slotAccess.opensLabel}` : `Closed (${FACULTY_CUTOFF_LABEL})`}
+            </Text>
+          </TouchableOpacity>
+        );
+      }
+
       return (
         <TouchableOpacity
           style={[styles.rowActionBtn, { backgroundColor: colors.accentBlue }]}
           onPress={() => handleMarkAttendanceForClass(item)}
           activeOpacity={0.85}
         >
-          <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>Mark</Text>
+          <View style={{ alignItems: 'center' }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFFFFF' }}>Mark</Text>
+            <Text style={{ fontSize: 10, fontWeight: '600', color: 'rgba(255,255,255,0.85)', marginTop: 1 }}>
+              {formatRemainingEditTime(slotAccess.remainingMs)}
+            </Text>
+          </View>
         </TouchableOpacity>
       );
     }
@@ -498,29 +722,57 @@ export default function TeacherDashboardScreen({ onNavigate }) {
   }, [assignedSections, subscribeToSection]);
 
   useEffect(() => {
-    subscribeToSection(analysisSection);
-    subscribeToSubjectAttendance(analysisSubject, analysisSection);
-  }, [analysisSection, analysisSubject, subscribeToSection, subscribeToSubjectAttendance]);
+    if (effectiveAnalysisSection) subscribeToSection(effectiveAnalysisSection);
+    if (effectiveAnalysisSubject && effectiveAnalysisSection) {
+      subscribeToSubjectAttendance(effectiveAnalysisSubject, effectiveAnalysisSection);
+    }
+  }, [effectiveAnalysisSection, effectiveAnalysisSubject, subscribeToSection, subscribeToSubjectAttendance]);
 
-  const firestoreSectionStudents = sectionStudentsCache[analysisSection] || [];
-  const attKey = `${analysisSubject}||${analysisSection}`;
-  const subjectAttRecords = subjectAttendanceCache[attKey] || [];
+  const firestoreSectionStudents = useMemo(() => {
+    const raw = sectionStudentsCache[effectiveAnalysisSection] || [];
+    if (!effectiveAnalysisYear) return raw;
+    const targetYr = effectiveAnalysisYear.toLowerCase().replace(/\s+/g, '');
+    return raw.filter((s) => {
+      if (!s.year) return true;
+      return String(s.year).toLowerCase().replace(/\s+/g, '') === targetYr;
+    });
+  }, [sectionStudentsCache, effectiveAnalysisSection, effectiveAnalysisYear]);
+
+  const attKey = `${effectiveAnalysisSubject}||${effectiveAnalysisSection}`;
+  const subjectAttRecords = useMemo(() => {
+    const raw = subjectAttendanceCache[attKey] || [];
+    if (!effectiveAnalysisYear) return raw;
+    const targetYr = effectiveAnalysisYear.toLowerCase().replace(/\s+/g, '');
+    return raw.filter((rec) => {
+      if (!rec.year) return true;
+      return String(rec.year).toLowerCase().replace(/\s+/g, '') === targetYr;
+    });
+  }, [subjectAttendanceCache, attKey, effectiveAnalysisYear]);
 
   const matchingSessions = useMemo(() => {
     const all = [...liveTeacherSessions, ...sessions];
     const seen = new Set();
+    const targetYr = effectiveAnalysisYear
+      ? effectiveAnalysisYear.toLowerCase().replace(/\s+/g, '')
+      : '';
     return all.filter((s) => {
       if (seen.has(s.id)) return false;
       seen.add(s.id);
       const subMatch =
-        !analysisSubject ||
-        (s.subject && s.subject.toLowerCase().trim() === analysisSubject.toLowerCase().trim());
+        !effectiveAnalysisSubject ||
+        (s.subject &&
+          s.subject.toLowerCase().trim() === effectiveAnalysisSubject.toLowerCase().trim());
       const secMatch =
-        !analysisSection ||
-        (s.section && s.section.toLowerCase().trim() === analysisSection.toLowerCase().trim());
-      return subMatch && secMatch;
+        !effectiveAnalysisSection ||
+        (s.section &&
+          s.section.toLowerCase().trim() === effectiveAnalysisSection.toLowerCase().trim());
+      const yrMatch =
+        !targetYr ||
+        !s.year ||
+        String(s.year).toLowerCase().replace(/\s+/g, '') === targetYr;
+      return subMatch && secMatch && yrMatch;
     });
-  }, [liveTeacherSessions, sessions, analysisSubject, analysisSection]);
+  }, [liveTeacherSessions, sessions, effectiveAnalysisSubject, effectiveAnalysisSection, effectiveAnalysisYear]);
 
   const totalClasses = matchingSessions.length;
 
@@ -551,7 +803,7 @@ export default function TeacherDashboardScreen({ onNavigate }) {
           id: r.studentId || r.rollNo,
           name: r.name,
           rollNo: r.rollNo,
-          section: analysisSection,
+          section: effectiveAnalysisSection,
         }));
     }
 
@@ -563,10 +815,14 @@ export default function TeacherDashboardScreen({ onNavigate }) {
       }
       let attCount = 0;
       matchingSessions.forEach((sess) => {
-        const rec = (sess.attendance || []).find(
+        const rows =
+          Array.isArray(sess.students) && sess.students.length > 0
+            ? sess.students
+            : sess.attendance || [];
+        const rec = rows.find(
           (a) =>
-            a.rollNo === st.rollNo ||
-            (a.name && a.name.toLowerCase() === (st.name || '').toLowerCase())
+            (st.rollNo && a.rollNo && String(a.rollNo).toUpperCase() === String(st.rollNo).toUpperCase()) ||
+            (a.name && st.name && a.name.toLowerCase() === st.name.toLowerCase())
         );
         if (rec && rec.status === 'present') attCount++;
       });
@@ -578,36 +834,58 @@ export default function TeacherDashboardScreen({ onNavigate }) {
     firestoreAttMap,
     matchingSessions,
     totalClasses,
-    analysisSection,
+    effectiveAnalysisSection,
   ]);
 
-  const todaySessionsForSubject = useMemo(() => {
-    const all = [...liveTeacherSessions, ...sessions];
-    return all.filter((s) => {
-      if (s.date !== today) return false;
-      const subMatch =
-        !analysisSubject ||
-        (s.subject && s.subject.toLowerCase().trim() === analysisSubject.toLowerCase().trim());
-      const secMatch =
-        !analysisSection ||
-        (s.section && s.section.toLowerCase().trim() === analysisSection.toLowerCase().trim());
-      return subMatch && secMatch;
-    });
-  }, [liveTeacherSessions, sessions, analysisSubject, analysisSection]);
+  const todaySessionsForSubject = useMemo(
+    () => matchingSessions.filter((s) => s.date === today),
+    [matchingSessions, today]
+  );
+
+  const todaySubjectAttRecords = useMemo(
+    () => subjectAttRecords.filter((rec) => rec.date === today),
+    [subjectAttRecords, today]
+  );
 
   const getTodayStudentStatus = useCallback(
     (st) => {
-      if (todaySessionsForSubject.length === 0) return { status: 'none', label: '' };
+      if (todaySessionsForSubject.length === 0 && todaySubjectAttRecords.length === 0) {
+        return { status: 'none', label: '' };
+      }
+      const stId = st.id ? String(st.id).trim() : '';
+      const stRoll = String(st.rollNo || st.collegeId || '').toUpperCase().trim();
+      const stName = String(st.name || '').toLowerCase().trim();
+      const matchesStudent = (rec) => {
+        if (!rec) return false;
+        const rId = rec.studentId || rec.id ? String(rec.studentId || rec.id).trim() : '';
+        const rRoll = String(rec.rollNo || rec.collegeId || '').toUpperCase().trim();
+        const rName = String(rec.name || '').toLowerCase().trim();
+        return (
+          (stId && rId && stId === rId) ||
+          (stRoll && rRoll && stRoll === rRoll) ||
+          (stName && rName && stName === rName)
+        );
+      };
+
       let isPresent = false;
       let isAbsent = false;
 
       todaySessionsForSubject.forEach((sess) => {
-        const rec = (sess.attendance || []).find(
-          (a) =>
-            a.rollNo === st.rollNo ||
-            (a.name && a.name.toLowerCase() === (st.name || '').toLowerCase())
-        );
+        const rows =
+          Array.isArray(sess.students) && sess.students.length > 0
+            ? sess.students
+            : Array.isArray(sess.attendance)
+            ? sess.attendance
+            : [];
+        const rec = rows.find(matchesStudent);
         if (rec) {
+          if (rec.status === 'present') isPresent = true;
+          if (rec.status === 'absent') isAbsent = true;
+        }
+      });
+
+      todaySubjectAttRecords.forEach((rec) => {
+        if (matchesStudent(rec)) {
           if (rec.status === 'present') isPresent = true;
           if (rec.status === 'absent') isAbsent = true;
         }
@@ -617,18 +895,25 @@ export default function TeacherDashboardScreen({ onNavigate }) {
       if (isAbsent) return { status: 'absent', label: 'A' };
       return { status: 'none', label: '' };
     },
-    [todaySessionsForSubject]
+    [todaySessionsForSubject, todaySubjectAttRecords]
   );
 
+  const todayAbsentStudents = useMemo(
+    () => sectionStudents.filter((s) => getTodayStudentStatus(s).status === 'absent'),
+    [sectionStudents, getTodayStudentStatus]
+  );
   const lowAttendanceStudents = sectionStudents.filter(
     (s) => s.total > 0 && s.attended / s.total < 0.75
   );
   const safeAttendanceStudents = sectionStudents.filter(
     (s) => s.total > 0 && s.attended / s.total >= 0.75
   );
+  const hasTodayMarked = todaySessionsForSubject.length > 0 || todaySubjectAttRecords.length > 0;
 
   const displayedStudents =
-    analysisFilter === 'low'
+    analysisFilter === 'today_absent'
+      ? todayAbsentStudents
+      : analysisFilter === 'low'
       ? lowAttendanceStudents
       : analysisFilter === 'safe'
       ? safeAttendanceStudents
@@ -644,9 +929,26 @@ export default function TeacherDashboardScreen({ onNavigate }) {
         )
       : 0;
 
-  const handleSendAlert = (studentId, studentName) => {
-    setAlertSentMap((prev) => ({ ...prev, [studentId]: true }));
-    showToast(`Alert sent for ${studentName}`);
+  const handleSendAlert = async (student, pct, isTodayAbsent = false) => {
+    const key = student?.id || student?.rollNo;
+    if (!key) return;
+    setAlertSentMap((prev) => ({ ...prev, [key]: true }));
+    try {
+      if (sendStudentAlert) {
+        await sendStudentAlert({
+          student,
+          subject: effectiveAnalysisSubject,
+          section: effectiveAnalysisSection,
+          pct,
+          isTodayAbsent,
+          date: today,
+        });
+      }
+      showToast(`Alert sent to ${student.name || 'student'}`);
+    } catch (e) {
+      console.warn('Send student alert failed:', e.message);
+      showToast(`Saved reminder for ${student.name || 'student'}`);
+    }
   };
 
   const handleCallGuardian = (st) => {
@@ -670,11 +972,107 @@ export default function TeacherDashboardScreen({ onNavigate }) {
     day: 'numeric',
     month: 'short',
   });
-  const markedTodayCount = activeDaySchedule.filter((cls) => !!getExistingSessionForClass(cls)).length;
+  const markedTodayCount = isViewingToday
+    ? activeDaySchedule.filter((cls) => !!getExistingSessionForClass(cls)).length
+    : 0;
   const markedTodayPct =
     activeDaySchedule.length > 0
       ? Math.round((markedTodayCount / activeDaySchedule.length) * 100)
       : 0;
+
+  const teacherLiveNotifications = (() => {
+    const items = [];
+    const realTodayClasses =
+      (activeScheduleData.find((d) => d.day === currentRealDay) || { classes: [] }).classes;
+
+    realTodayClasses.forEach((cls) => {
+      const existingSess = getExistingSessionForClass(cls);
+      if (!existingSess) {
+        const slotCheck = canMarkAttendanceSlot({
+          date: today,
+          slotTime: cls.time,
+          role: user?.role || 'teacher',
+          nowMs,
+        });
+        if (slotCheck.allowed) {
+          items.push({
+            id: `local:teacher_open_${today}_${cls.subject}_${cls.classSec}_${cls.time}`,
+            type: 'open_slot',
+            title: 'Roll Call Open',
+            context: `${cls.subject} • Sec ${cls.classSec}`,
+            message: `${cls.time} slot is open to mark attendance until ${FACULTY_CUTOFF_LABEL}.`,
+            date: today,
+            createdAtMs: nowMs,
+            actionLabel: 'Mark Now',
+            onPress: () => {
+              setSelectedScheduleDay(currentRealDay);
+              handleMarkAttendanceForClass(cls);
+            },
+          });
+        }
+      } else {
+        const editCheck = canEditAttendanceSession({
+          session: existingSess,
+          role: user?.role || 'teacher',
+          nowMs,
+        });
+        if (editCheck.allowed && editCheck.remainingMs > 0) {
+          items.push({
+            id: `local:teacher_edit_${today}_${cls.subject}_${cls.classSec}_${cls.time}`,
+            type: 'info',
+            title: 'Edit Window Active',
+            context: `${cls.subject} • Sec ${cls.classSec}`,
+            message: `${formatRemainingEditTime(editCheck.remainingMs)} for today's ${cls.time} session.`,
+            date: today,
+            actionLabel: 'Open Roster',
+            onPress: () => {
+              setSelectedScheduleDay(currentRealDay);
+              handleMarkAttendanceForClass(cls);
+            },
+          });
+        }
+      }
+    });
+
+    if (todayAbsentStudents.length > 0 && effectiveAnalysisSubject && effectiveAnalysisSection) {
+      items.push({
+        id: `local:teacher_absent_${today}_${effectiveAnalysisSubject}_${effectiveAnalysisSection}_${todayAbsentStudents.length}`,
+        type: 'absent_alert',
+        title: `${todayAbsentStudents.length} Student${
+          todayAbsentStudents.length === 1 ? '' : 's'
+        } Absent Today`,
+        context: `${effectiveAnalysisSubject} • Sec ${effectiveAnalysisSection}`,
+        message: 'Review absent students or send parent & student alerts.',
+        date: today,
+        createdAtMs: nowMs,
+        actionLabel: 'View Today Absent',
+        onPress: () => {
+          setAnalysisFilter('today_absent');
+          setActiveBottomTab('analysis');
+        },
+      });
+    }
+
+    if (lowAttendanceStudents.length > 0 && effectiveAnalysisSubject && effectiveAnalysisSection) {
+      items.push({
+        id: `local:teacher_low_${today}_${effectiveAnalysisSubject}_${effectiveAnalysisSection}_${lowAttendanceStudents.length}`,
+        type: 'low_attendance_alert',
+        title: `${lowAttendanceStudents.length} Student${
+          lowAttendanceStudents.length === 1 ? '' : 's'
+        } Below 75%`,
+        context: `${effectiveAnalysisSubject} • Sec ${effectiveAnalysisSection}`,
+        message: 'Students need upcoming attendance to stay exam eligible.',
+        date: today,
+        actionLabel: 'View Below 75%',
+        onPress: () => {
+          setAnalysisFilter('low');
+          setActiveBottomTab('analysis');
+        },
+      });
+    }
+
+    return items;
+  })();
 
   return (
     <View style={[styles.container, { backgroundColor: colors.bgPrimary }]}>
@@ -684,6 +1082,8 @@ export default function TeacherDashboardScreen({ onNavigate }) {
           logout();
           onNavigate('Login');
         }}
+        extraNotifications={teacherLiveNotifications}
+        onNotificationPress={() => setActiveBottomTab('analysis')}
       />
 
       {toastMessage ? (
@@ -717,7 +1117,9 @@ export default function TeacherDashboardScreen({ onNavigate }) {
                     {greeting}, {user?.name?.split(' ')[0] || 'Faculty'}
                   </Text>
                   <Text style={[styles.greetingSub, { color: colors.textMuted }]} numberOfLines={1}>
-                    {assignedSubjects.join(' • ')}
+                    {assignedSubjects.length > 0
+                      ? assignedSubjects.join(' • ')
+                      : 'No subjects assigned yet'}
                   </Text>
                 </View>
                 <View style={[styles.dateChip, { backgroundColor: colors.bgGlass }]}>
@@ -794,6 +1196,60 @@ export default function TeacherDashboardScreen({ onNavigate }) {
                 <Ionicons name="bar-chart-outline" size={17} color={colors.accentBlue} />
                 <Text style={[styles.quickActionText, { color: colors.textPrimary }]}>Analytics</Text>
               </TouchableOpacity>
+            </View>
+
+            {/* Campus Publishing & Approval Tools */}
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle, paddingVertical: 12 },
+              ]}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textPrimary, marginBottom: 8 }}>
+                Campus Tools
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {[
+                  { id: 'midMarks', label: 'Mid Marks', icon: 'bar-chart', color: colors.warning, bg: colors.warningBg },
+                  { id: 'assignments', label: 'Assignments', icon: 'document-text', color: colors.absent, bg: colors.absentBg },
+                  { id: 'circulars', label: 'Circulars', icon: 'megaphone', color: colors.accentBlue, bg: colors.accentBlueGlow },
+                  { id: 'outings', label: 'Outings', icon: 'walk', color: colors.present, bg: colors.presentBg },
+                ].map((tool) => (
+                  <TouchableOpacity
+                    key={tool.id}
+                    activeOpacity={0.82}
+                    onPress={() => setCampusModalTool(tool.id)}
+                    style={{
+                      width: '48.5%',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      paddingHorizontal: 10,
+                      paddingVertical: 9,
+                      borderRadius: 11,
+                      borderWidth: 1,
+                      borderColor: colors.borderSubtle,
+                      backgroundColor: colors.bgPrimary,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: 8,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: tool.bg,
+                      }}
+                    >
+                      <Ionicons name={tool.icon} size={14} color={tool.color} />
+                    </View>
+                    <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.textPrimary }} numberOfLines={1}>
+                      {tool.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
 
             {/* Full-width Day Selector */}
@@ -884,7 +1340,7 @@ export default function TeacherDashboardScreen({ onNavigate }) {
               >
                 <Ionicons name="alert-circle-outline" size={17} color={colors.absent} />
                 <Text style={{ fontSize: 12, fontWeight: '600', color: colors.absent, flex: 1 }}>
-                  {lowAttendanceStudents.length} student{lowAttendanceStudents.length === 1 ? '' : 's'} below 75% in {analysisSubject} (Sec {analysisSection})
+                  {lowAttendanceStudents.length} student{lowAttendanceStudents.length === 1 ? '' : 's'} below 75% in {effectiveAnalysisSubject} (Sec {effectiveAnalysisSection})
                 </Text>
                 <Ionicons name="chevron-forward" size={15} color={colors.absent} />
               </TouchableOpacity>
@@ -916,8 +1372,8 @@ export default function TeacherDashboardScreen({ onNavigate }) {
 
             <Text style={[styles.label, { color: colors.textSecondary }]}>Year</Text>
             <View style={styles.chipRow}>
-              {MOCK_YEARS.map((y) => {
-                const active = form.year === y;
+              {formYears.map((y) => {
+                const active = effectiveFormYear === y;
                 return (
                   <TouchableOpacity
                     key={y}
@@ -944,62 +1400,74 @@ export default function TeacherDashboardScreen({ onNavigate }) {
             </View>
 
             <Text style={[styles.label, { color: colors.textSecondary }]}>Section</Text>
-            <View style={styles.chipRow}>
-              {assignedSections.map((s) => {
-                const active = form.section === s;
-                return (
-                  <TouchableOpacity
-                    key={s}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? colors.accentBlue : colors.bgGlass,
-                        borderColor: active ? colors.accentBlue : colors.borderSubtle,
-                      },
-                    ]}
-                    onPress={() => setForm({ ...form, section: s })}
-                  >
-                    <Text
+            {formSections.length === 0 ? (
+              <Text style={{ fontSize: 12.5, color: colors.textMuted }}>
+                No sections assigned yet. Contact your HOD / College Admin.
+              </Text>
+            ) : (
+              <View style={styles.chipRow}>
+                {formSections.map((s) => {
+                  const active = effectiveFormSection === s;
+                  return (
+                    <TouchableOpacity
+                      key={s}
                       style={[
-                        styles.chipText,
-                        { color: active ? '#FFFFFF' : colors.textSecondary },
+                        styles.chip,
+                        {
+                          backgroundColor: active ? colors.accentBlue : colors.bgGlass,
+                          borderColor: active ? colors.accentBlue : colors.borderSubtle,
+                        },
                       ]}
+                      onPress={() => setForm({ ...form, section: s })}
                     >
-                      Sec {s}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: active ? '#FFFFFF' : colors.textSecondary },
+                        ]}
+                      >
+                        Sec {s}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
 
             <Text style={[styles.label, { color: colors.textSecondary }]}>Subject</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
-              {assignedSubjects.map((subj) => {
-                const active = form.subject === subj;
-                return (
-                  <TouchableOpacity
-                    key={subj}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? colors.accentBlue : colors.bgGlass,
-                        borderColor: active ? colors.accentBlue : colors.borderSubtle,
-                      },
-                    ]}
-                    onPress={() => setForm({ ...form, subject: subj })}
-                  >
-                    <Text
+            {formSubjects.length === 0 ? (
+              <Text style={{ fontSize: 12.5, color: colors.textMuted }}>
+                No subjects assigned for this section yet.
+              </Text>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
+                {formSubjects.map((subj) => {
+                  const active = effectiveFormSubject === subj;
+                  return (
+                    <TouchableOpacity
+                      key={subj}
                       style={[
-                        styles.chipText,
-                        { color: active ? '#FFFFFF' : colors.textSecondary },
+                        styles.chip,
+                        {
+                          backgroundColor: active ? colors.accentBlue : colors.bgGlass,
+                          borderColor: active ? colors.accentBlue : colors.borderSubtle,
+                        },
                       ]}
+                      onPress={() => setForm({ ...form, subject: subj })}
                     >
-                      {subj}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                      <Text
+                        style={[
+                          styles.chipText,
+                          { color: active ? '#FFFFFF' : colors.textSecondary },
+                        ]}
+                      >
+                        {subj}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
 
             <Text style={[styles.label, { color: colors.textSecondary }]}>Slot</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
@@ -1030,12 +1498,61 @@ export default function TeacherDashboardScreen({ onNavigate }) {
               })}
             </ScrollView>
 
+            {!manualSlotAccess.allowed && (
+              <View
+                style={[
+                  styles.alertStrip,
+                  {
+                    backgroundColor: colors.absentBg,
+                    borderColor: colors.absentBorder,
+                    marginTop: 14,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    manualSlotAccess.reason === 'before_class_time'
+                      ? 'time-outline'
+                      : 'lock-closed-outline'
+                  }
+                  size={16}
+                  color={colors.absent}
+                />
+                <Text style={{ flex: 1, fontSize: 12, fontWeight: '600', color: colors.absent }}>
+                  {manualSlotAccess.message ||
+                    `Attendance opens at class start time and closes at ${FACULTY_CUTOFF_LABEL}.`}
+                </Text>
+              </View>
+            )}
+
             <TouchableOpacity
-              style={[styles.startBtn, { backgroundColor: colors.accentBlue }]}
+              style={[
+                styles.startBtn,
+                {
+                  backgroundColor: manualSlotAccess.allowed
+                    ? manualMatchSession
+                      ? colors.present
+                      : colors.accentBlue
+                    : colors.bgGlass,
+                },
+              ]}
               onPress={handleOpenManualSession}
               activeOpacity={0.85}
             >
-              <Text style={styles.startBtnText}>Open Roster</Text>
+              <Text
+                style={[
+                  styles.startBtnText,
+                  !manualSlotAccess.allowed && { color: colors.textMuted },
+                ]}
+              >
+                {!manualSlotAccess.allowed
+                  ? manualSlotAccess.reason === 'before_class_time'
+                    ? `Opens at ${manualSlotAccess.opensLabel}`
+                    : `Closed at ${FACULTY_CUTOFF_LABEL}`
+                  : manualMatchSession
+                  ? `Edit Session (${formatRemainingEditTime(manualSlotAccess.remainingMs)})`
+                  : 'Open Roster'}
+              </Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1053,61 +1570,84 @@ export default function TeacherDashboardScreen({ onNavigate }) {
                 Class Analytics
               </Text>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
-                {assignedSubjects.map((sub) => {
-                  const active = analysisSubject === sub;
-                  return (
-                    <TouchableOpacity
-                      key={sub}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: active ? colors.accentBlue : colors.bgGlass,
-                          borderColor: active ? colors.accentBlue : colors.borderSubtle,
-                        },
-                      ]}
-                      onPress={() => setAnalysisSubject(sub)}
-                    >
-                      <Text
-                        style={[
-                          styles.chipText,
-                          { color: active ? '#FFFFFF' : colors.textSecondary },
-                        ]}
-                      >
-                        {sub}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+              {assignedSubjects.length === 0 ? (
+                <Text style={{ fontSize: 13, color: colors.textMuted, paddingVertical: 6 }}>
+                  No subjects or sections are assigned to you yet. Once your HOD or College Admin allocates classes or timetable slots, they will appear here automatically.
+                </Text>
+              ) : (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
+                    {assignedSubjects.map((sub) => {
+                      const active = effectiveAnalysisSubject === sub;
+                      return (
+                        <TouchableOpacity
+                          key={sub}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: active ? colors.accentBlue : colors.bgGlass,
+                              borderColor: active ? colors.accentBlue : colors.borderSubtle,
+                            },
+                          ]}
+                          onPress={() => {
+                            setAnalysisSubject(sub);
+                            setAnalysisYear('');
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              { color: active ? '#FFFFFF' : colors.textSecondary },
+                            ]}
+                          >
+                            {sub}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
 
-              <View style={[styles.chipRow, { marginTop: 10 }]}>
-                {assignedSections.map((sec) => {
-                  const active = analysisSection === sec;
-                  return (
-                    <TouchableOpacity
-                      key={sec}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: active ? colors.accentBlueGlow : colors.bgGlass,
-                          borderColor: active ? colors.accentBlue : colors.borderSubtle,
-                        },
-                      ]}
-                      onPress={() => setAnalysisSection(sec)}
-                    >
-                      <Text
-                        style={[
-                          styles.chipText,
-                          { color: active ? colors.accentBlue : colors.textSecondary },
-                        ]}
-                      >
-                        Sec {sec}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+                  <View style={[styles.chipRow, { marginTop: 10 }]}>
+                    {analysisAllocOptions.map((opt) => {
+                      const active =
+                        effectiveAnalysisSection === opt.section &&
+                        (!effectiveAnalysisYear || effectiveAnalysisYear === opt.year);
+                      const sameSecCount = analysisAllocOptions.filter(
+                        (o) => o.section === opt.section
+                      ).length;
+                      const chipLabel =
+                        sameSecCount > 1 && opt.year
+                          ? `Sec ${opt.section} (${opt.year})`
+                          : `Sec ${opt.section}`;
+                      return (
+                        <TouchableOpacity
+                          key={`${opt.section}_${opt.year}`}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: active ? colors.accentBlueGlow : colors.bgGlass,
+                              borderColor: active ? colors.accentBlue : colors.borderSubtle,
+                            },
+                          ]}
+                          onPress={() => {
+                            setAnalysisSection(opt.section);
+                            setAnalysisYear(opt.year);
+                          }}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              { color: active ? colors.accentBlue : colors.textSecondary },
+                            ]}
+                          >
+                            {chipLabel}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
 
               <View
                 style={[
@@ -1135,31 +1675,56 @@ export default function TeacherDashboardScreen({ onNavigate }) {
             </View>
 
             {/* Filter Row */}
-            <View style={[styles.segmentBar, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}>
-              {[
-                { id: 'all', label: `All (${sectionStudents.length})` },
-                { id: 'low', label: `Low (${lowAttendanceStudents.length})` },
-                { id: 'safe', label: `Safe (${safeAttendanceStudents.length})` },
-              ].map((f) => {
-                const active = analysisFilter === f.id;
-                return (
-                  <TouchableOpacity
-                    key={f.id}
-                    style={[styles.segmentItem, active && { backgroundColor: colors.accentBlue }]}
-                    onPress={() => setAnalysisFilter(f.id)}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: active ? '700' : '600',
-                        color: active ? '#FFFFFF' : colors.textSecondary,
-                      }}
+            <View
+              style={[
+                styles.segmentBarWrap,
+                { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+              ]}
+            >
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.segmentScrollContent}
+              >
+                {[
+                  { id: 'all', label: `All (${sectionStudents.length})` },
+                  {
+                    id: 'today_absent',
+                    label: `Today Absent (${todayAbsentStudents.length})`,
+                    tone: 'absent',
+                  },
+                  { id: 'low', label: `Low (${lowAttendanceStudents.length})` },
+                  { id: 'safe', label: `Safe (${safeAttendanceStudents.length})` },
+                ].map((f) => {
+                  const active = analysisFilter === f.id;
+                  const activeBg = f.tone === 'absent' ? colors.absent : colors.accentBlue;
+                  const inactiveColor =
+                    f.tone === 'absent' && todayAbsentStudents.length > 0
+                      ? colors.absent
+                      : colors.textSecondary;
+                  return (
+                    <TouchableOpacity
+                      key={f.id}
+                      style={[
+                        styles.segmentItem,
+                        active && { backgroundColor: activeBg },
+                      ]}
+                      onPress={() => setAnalysisFilter(f.id)}
                     >
-                      {f.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 12,
+                          fontWeight: active ? '700' : '600',
+                          color: active ? '#FFFFFF' : inactiveColor,
+                        }}
+                      >
+                        {f.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
             </View>
 
             {/* Student Roster */}
@@ -1170,9 +1735,13 @@ export default function TeacherDashboardScreen({ onNavigate }) {
               ]}
             >
               {displayedStudents.length === 0 ? (
-                <View style={{ alignItems: 'center', paddingVertical: 24 }}>
-                  <Text style={{ fontSize: 13, color: colors.textMuted }}>
-                    No matching students
+                <View style={{ alignItems: 'center', paddingVertical: 24, paddingHorizontal: 12 }}>
+                  <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center' }}>
+                    {analysisFilter === 'today_absent'
+                      ? hasTodayMarked
+                        ? `No absent students today in ${effectiveAnalysisSubject} (Sec ${effectiveAnalysisSection})`
+                        : `Today's attendance not marked yet for ${effectiveAnalysisSubject} (Sec ${effectiveAnalysisSection})`
+                      : 'No matching students'}
                   </Text>
                 </View>
               ) : (
@@ -1180,8 +1749,11 @@ export default function TeacherDashboardScreen({ onNavigate }) {
                   const stTotal = st.total || 0;
                   const pct = stTotal > 0 ? Math.round((st.attended / stTotal) * 100) : 0;
                   const isLow = stTotal > 0 && pct < 75;
-                  const isAlertSent = alertSentMap[st.id];
+                  const stKey = st.id || st.rollNo;
+                  const isAlertSent = alertSentMap[stKey];
                   const todayStatus = getTodayStudentStatus(st);
+                  const isTodayAbsent = todayStatus.status === 'absent';
+                  const showActions = isLow || isTodayAbsent;
 
                   return (
                     <View
@@ -1200,19 +1772,28 @@ export default function TeacherDashboardScreen({ onNavigate }) {
                         </Text>
                         <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 1 }}>
                           {st.rollNo || 'N/A'} • {st.attended}/{stTotal} classes
-                          {todayStatus.label ? ` • Today: ${todayStatus.label}` : ''}
+                          {todayStatus.label ? (
+                            <Text
+                              style={{
+                                fontWeight: '700',
+                                color: isTodayAbsent ? colors.absent : colors.present,
+                              }}
+                            >
+                              {` • Today: ${todayStatus.label}`}
+                            </Text>
+                          ) : null}
                         </Text>
                       </View>
 
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        {isLow && (
+                        {showActions && (
                           <>
                             <TouchableOpacity
                               style={[
                                 styles.miniIconAction,
                                 { backgroundColor: isAlertSent ? colors.bgGlass : colors.absentBg },
                               ]}
-                              onPress={() => handleSendAlert(st.id || st.rollNo, st.name)}
+                              onPress={() => handleSendAlert(st, pct, isTodayAbsent)}
                               disabled={isAlertSent}
                             >
                               <Ionicons
@@ -1375,9 +1956,15 @@ export default function TeacherDashboardScreen({ onNavigate }) {
               ]}
             >
               {[
-                { label: 'Department', value: user?.department || 'CSE' },
-                { label: 'Subjects', value: assignedSubjects.join(', ') },
-                { label: 'Sections', value: assignedSections.join(', ') },
+                { label: 'Department', value: user?.department || '—' },
+                {
+                  label: 'Subjects',
+                  value: assignedSubjects.length > 0 ? assignedSubjects.join(', ') : 'Not assigned',
+                },
+                {
+                  label: 'Sections',
+                  value: assignedSections.length > 0 ? assignedSections.join(', ') : 'Not assigned',
+                },
                 { label: 'Sessions Taken', value: String(teacherTotalSessions) },
                 { label: 'Average Rate', value: `${teacherAvgPct}%` },
               ].map((item, idx, arr) => (
@@ -1392,7 +1979,7 @@ export default function TeacherDashboardScreen({ onNavigate }) {
                   ]}
                 >
                   <Text style={[styles.infoLbl, { color: colors.textMuted }]}>{item.label}</Text>
-                  <Text style={[styles.infoVal, { color: colors.textPrimary }]} numberOfLines={1}>
+                  <Text style={[styles.infoVal, { color: colors.textPrimary }]} numberOfLines={3}>
                     {item.value}
                   </Text>
                 </View>
@@ -1451,6 +2038,17 @@ export default function TeacherDashboardScreen({ onNavigate }) {
         activeTab={activeBottomTab === 'attendance' ? 'home' : activeBottomTab}
         onSelectTab={setActiveBottomTab}
         role="teacher"
+      />
+
+      <TeacherCampusModal
+        visible={Boolean(campusModalTool)}
+        initialTool={campusModalTool || 'midMarks'}
+        onClose={() => setCampusModalTool(null)}
+        collegeCode={user?.selectedCollegeCode || user?.collegeCode || ''}
+        teacher={user}
+        allocatedClasses={allocatedClasses}
+        sectionStudentsCache={sectionStudentsCache}
+        onToast={showToast}
       />
 
       {/* EDIT TIMETABLE MODAL */}
@@ -1721,18 +2319,23 @@ const styles = StyleSheet.create({
   startBtnText: { color: '#fff', fontSize: 14, fontWeight: '700' },
 
   cardHeading: { fontSize: 16, fontWeight: '800' },
-  segmentBar: {
-    flexDirection: 'row',
+  segmentBarWrap: {
     borderRadius: 12,
     padding: 4,
     borderWidth: 1,
+  },
+  segmentScrollContent: {
+    flexGrow: 1,
+    flexDirection: 'row',
     gap: 4,
   },
   segmentItem: {
-    flex: 1,
+    flexGrow: 1,
+    paddingHorizontal: 10,
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
+    justifyContent: 'center',
   },
 
   studentAnalysisRow: {

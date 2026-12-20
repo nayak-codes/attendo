@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Building2,
   Users,
+  GraduationCap,
   Eye,
   EyeOff,
   AlertCircle,
@@ -13,6 +14,13 @@ import './LoginPage.css';
 const ROLE_LABELS = {
   admin: 'College Head',
   coordinator: 'Dept. HOD',
+  teacher: 'Faculty',
+};
+
+const ROLE_ID_META = {
+  admin: { label: 'Admin User ID', suffix: 'ADMIN' },
+  coordinator: { label: 'HOD ID', suffix: 'HOD' },
+  teacher: { label: 'Faculty ID', suffix: 'T-001' },
 };
 
 const LoginPage = () => {
@@ -56,6 +64,7 @@ const LoginPage = () => {
     const result = await login(collegeId, password, role, selectedCollegeCode);
     if (result.success) {
       if (role === 'coordinator') navigate('/coordinator');
+      else if (role === 'teacher') navigate('/teacher');
       else navigate('/admin');
     } else {
       setError(result.error || 'Login failed. Please check your credentials.');
@@ -81,7 +90,7 @@ const LoginPage = () => {
         <div className="login-card glass-card">
           <h2 className="card-heading">Sign in to College Portal</h2>
           <p className="card-desc">
-            Select your institution and sign in as College Head or Dept. HOD.
+            Select your institution and sign in as College Head, Dept. HOD, or Faculty.
           </p>
 
           <form onSubmit={handleLogin} className="login-form">
@@ -142,22 +151,30 @@ const LoginPage = () => {
                   <Users size={15} />
                   <span>Dept. HOD</span>
                 </button>
+                <button
+                  type="button"
+                  className={`role-btn ${role === 'teacher' ? 'role-active' : ''}`}
+                  onClick={() => {
+                    setRole('teacher');
+                    setError('');
+                  }}
+                  id="role-teacher"
+                >
+                  <GraduationCap size={15} />
+                  <span>Faculty</span>
+                </button>
               </div>
             </div>
 
             <div className="form-group">
               <label className="form-label" htmlFor="college-id-input">
-                {role === 'coordinator' ? 'HOD ID' : 'Admin User ID'}
+                {(ROLE_ID_META[role] || ROLE_ID_META.admin).label}
               </label>
               <input
                 id="college-id-input"
                 type="text"
                 className="input-field"
-                placeholder={
-                  role === 'coordinator'
-                    ? `e.g. ${selectedCollegeCode || 'COL'}-HOD`
-                    : `e.g. ${selectedCollegeCode || 'COL'}-ADMIN`
-                }
+                placeholder={`e.g. ${selectedCollegeCode || 'COL'}-${(ROLE_ID_META[role] || ROLE_ID_META.admin).suffix}`}
                 value={collegeId}
                 onChange={(e) => setCollegeId(e.target.value)}
                 required
@@ -216,7 +233,7 @@ const LoginPage = () => {
         </div>
 
         <p className="login-footer">
-          Knapsack Institutional Cloud • College Head &amp; Dept. HOD Web Portal
+          Knapsack Institutional Cloud • College Head, Dept. HOD &amp; Faculty Web Portal
         </p>
       </div>
     </div>

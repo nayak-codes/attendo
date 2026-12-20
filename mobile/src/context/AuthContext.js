@@ -11,6 +11,18 @@ const TENANT_COLLECTIONS = [
   'attendance',
   'attendanceSessions',
   'notifications',
+  'campus_mid_marks',
+  'campus_results',
+  'campus_assignments',
+  'campus_assignment_submissions',
+  'campus_fees',
+  'campus_outings',
+  'campus_circulars',
+  'campus_opportunities',
+  'campus_opportunity_applications',
+  'campus_ai_events',
+  'campus_ai_registrations',
+  'campus_feedback',
 ];
 
 const normalizeCollegeRecord = (raw) => {
@@ -64,6 +76,35 @@ export const AuthProvider = ({ children }) => {
       console.warn('Mobile colleges sub error:', e);
     }
   }, []);
+
+  useEffect(() => {
+    if (!user?.uid || user.role === 'superadmin') return undefined;
+    const userDocRef = doc(db, 'users', user.uid);
+    const unsub = onSnapshot(
+      userDocRef,
+      (snap) => {
+        if (!snap.exists()) return;
+        const freshData = snap.data();
+        setUser((prev) => {
+          if (!prev || prev.uid !== snap.id) return prev;
+          const merged = {
+            ...prev,
+            ...freshData,
+            uid: snap.id,
+            id: snap.id,
+            role: freshData.role || prev.role,
+            selectedCollegeCode: prev.selectedCollegeCode || freshData.collegeCode || '',
+          };
+          saveUserSession(merged).catch(() => {});
+          return merged;
+        });
+      },
+      (err) => {
+        console.warn('Live user profile sync error:', err.message);
+      }
+    );
+    return () => unsub();
+  }, [user?.uid, user?.role]);
 
   const addCollege = async (collegeData) => {
     const { adminId, adminPassword, ...colInfo } = collegeData;

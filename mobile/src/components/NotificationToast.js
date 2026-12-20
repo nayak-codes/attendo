@@ -1,26 +1,46 @@
-import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Animated, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState, useCallback } from 'react';
+import { View, Text, StyleSheet, Animated, TouchableOpacity, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../context/ThemeContext';
+import { useAttendance } from '../context/AttendanceContext';
 
 export default function NotificationToast({ notification, onDismiss }) {
   const { colors } = useTheme();
+  const { markNotificationRead } = useAttendance() || {};
   const insets = useSafeAreaInsets();
-  const slideAnim = useRef(new Animated.Value(-100)).current;
-  const opacityAnim = useRef(new Animated.Value(0)).current;
+  const [slideAnim] = useState(() => new Animated.Value(-100));
+  const [opacityAnim] = useState(() => new Animated.Value(0));
+  const useNative = Platform.OS !== 'web';
+
+  const dismissToast = useCallback(() => {
+    Animated.parallel([
+      Animated.timing(slideAnim, {
+        toValue: -120,
+        duration: 260,
+        useNativeDriver: useNative,
+      }),
+      Animated.timing(opacityAnim, {
+        toValue: 0,
+        duration: 260,
+        useNativeDriver: useNative,
+      }),
+    ]).start(() => {
+      if (onDismiss) onDismiss();
+    });
+  }, [slideAnim, opacityAnim, useNative, onDismiss]);
 
   useEffect(() => {
     Animated.parallel([
       Animated.timing(slideAnim, {
         toValue: 0,
-        duration: 320,
-        useNativeDriver: true,
+        duration: 300,
+        useNativeDriver: useNative,
       }),
       Animated.timing(opacityAnim, {
         toValue: 1,
-        duration: 320,
-        useNativeDriver: true,
+        duration: 300,
+        useNativeDriver: useNative,
       }),
     ]).start();
 
@@ -29,26 +49,39 @@ export default function NotificationToast({ notification, onDismiss }) {
     }, 5000);
 
     return () => clearTimeout(timer);
-  }, []);
-
-  const dismissToast = () => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: -120,
-        duration: 280,
-        useNativeDriver: true,
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: 0,
-        duration: 280,
-        useNativeDriver: true,
-      }),
-    ]).start(() => {
-      onDismiss && onDismiss();
-    });
-  };
+  }, [slideAnim, opacityAnim, useNative, dismissToast]);
 
   if (!notification) return null;
+
+  const isWarning = notification.type === 'low_attendance_alert';
+  const isInfo = notification.type === 'admin_edit' || notification.type === 'info';
+  const accentColor = isWarning
+    ? colors.warning
+    : isInfo
+    ? colors.accentBlue
+    : colors.absent;
+  const accentBg = isWarning
+    ? colors.warningBg
+    : isInfo
+    ? colors.accentBlueGlow
+    : colors.absentBg;
+  const accentBorder = isWarning
+    ? colors.warningBorder
+    : isInfo
+    ? colors.accentBlueBorder
+    : colors.absentBorder;
+  const iconName = isWarning
+    ? 'warning-outline'
+    : isInfo
+    ? 'information-circle-outline'
+    : 'notifications-outline';
+
+  const handleTap = () => {
+    if (notification.id && markNotificationRead) {
+      markNotificationRead(notification.id);
+    }
+    dismissToast();
+  };
 
   return (
     <Animated.View
@@ -57,21 +90,29 @@ export default function NotificationToast({ notification, onDismiss }) {
         {
           top: Math.max(insets.top + 8, 16),
           backgroundColor: colors.bgCard,
-          borderColor: colors.absentBorder,
+          borderColor: accentBorder,
           transform: [{ translateY: slideAnim }],
           opacity: opacityAnim,
         },
       ]}
     >
-      <View style={[styles.iconBox, { backgroundColor: colors.absentBg }]}>
-        <Ionicons name="notifications-outline" size={20} color={colors.absent} />
-      </View>
-      <View style={styles.content}>
-        <Text style={[styles.title, { color: colors.absent }]}>Attendance Alert</Text>
-        <Text style={[styles.message, { color: colors.textSecondary }]} numberOfLines={2}>
-          {notification.message}
-        </Text>
-      </View>
+      <TouchableOpacity
+        style={styles.toastPressRow}
+        onPress={handleTap}
+        activeOpacity={0.85}
+      >
+        <View style={[styles.iconBox, { backgroundColor: accentBg }]}>
+          <Ionicons name={iconName} size={20} color={accentColor} />
+        </View>
+        <View style={styles.content}>
+          <Text style={[styles.title, { color: accentColor }]} numberOfLines={1}>
+            {notification.title || 'Attendance Alert'}
+          </Text>
+          <Text style={[styles.message, { color: colors.textSecondary }]} numberOfLines={2}>
+            {notification.message}
+          </Text>
+        </View>
+      </TouchableOpacity>
       <TouchableOpacity
         style={[styles.closeBtn, { backgroundColor: colors.bgGlass }]}
         onPress={dismissToast}
@@ -89,10 +130,10 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     borderRadius: 16,
-    padding: 14,
+    padding: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     borderWidth: 1.5,
     zIndex: 9999,
     shadowColor: '#0F172A',
@@ -100,6 +141,12 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.14,
     shadowRadius: 12,
     elevation: 10,
+  },
+  toastPressRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   iconBox: {
     width: 38,

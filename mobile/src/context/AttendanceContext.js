@@ -1,18 +1,24 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   submitSession,
   getAttendanceBySessionId,
   subscribeStudentAttendance,
   subscribeStudentNotifications,
+  subscribeTeacherNotifications,
+  sendStudentAlertNotification,
   subscribeCollegeConfig,
   subscribeCollegeTimetables,
   subscribeTeacherAllSessions,
   subscribeStudentsBySection,
   subscribeSubjectSectionAttendance,
   markNotificationRead as firestoreMarkRead,
+  markAllFirestoreNotificationsRead,
 } from '../firebase/attendanceService';
 import { getSessionSubmittedAtMs } from '../utils/attendancePolicy';
 import { useAuth } from './AuthContext';
+
+const READ_ALERTS_KEY_PREFIX = '@knapsack_read_alerts_';
 
 const AttendanceContext = createContext(null);
 export const useAttendance = () => useContext(AttendanceContext);
@@ -30,6 +36,7 @@ export const AttendanceProvider = ({ children }) => {
   // For student & teacher: live Firestore data
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [notifications, setNotifications] = useState([]);
+  const [readLocalAlertIds, setReadLocalAlertIds] = useState([]);
   const [timetables, setTimetables] = useState([]);
   const [collegeConfig, setCollegeConfig] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -52,6 +59,51 @@ export const AttendanceProvider = ({ children }) => {
   const subjectAttSubRefs = useRef({});
 
   const collegeCode = user?.selectedCollegeCode || user?.collegeCode || '';
+  const readAlertsStorageKey = `${READ_ALERTS_KEY_PREFIX}${
+    user?.uid || user?.id || user?.collegeId || user?.rollNo || 'guest'
+  }`;
+
+  useEffect(() => {
+    let active = true;
+    const loadReadIds = async () => {
+      if (!user) {
+        if (active) setReadLocalAlertIds([]);
+        return;
+      }
+      try {
+        let raw = await AsyncStorage.getItem(readAlertsStorageKey);
+        if (!raw && typeof window !== 'undefined' && window.localStorage) {
+          raw = window.localStorage.getItem(readAlertsStorageKey);
+        }
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (active && Array.isArray(parsed)) {
+          setReadLocalAlertIds(parsed.slice(-200));
+        }
+      } catch {
+        if (active) setReadLocalAlertIds([]);
+      }
+    };
+    loadReadIds();
+    return () => {
+      active = false;
+    };
+  }, [user, readAlertsStorageKey]);
+
+  const persistReadAlertIds = useCallback(
+    async (ids) => {
+      try {
+        const trimmed = ids.slice(-200);
+        const raw = JSON.stringify(trimmed);
+        await AsyncStorage.setItem(readAlertsStorageKey, raw);
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(readAlertsStorageKey, raw);
+        }
+      } catch {
+        // Ignore storage write errors
+      }
+    },
+    [readAlertsStorageKey]
+  );
 
   // Live subscription to collegeConfig & timetables for all users
   useEffect(() => {
@@ -164,6 +216,16 @@ export const AttendanceProvider = ({ children }) => {
       setLoading(false);
     };
   }, [user?.uid, user?.role, user?.rollNo, user?.collegeId]);
+
+  // Also subscribe to Firestore notifications for teachers
+  useEffect(() => {
+    if (user?.role !== 'teacher') return undefined;
+    const ids = [user?.uid, user?.id, user?.collegeId].filter(Boolean);
+    const unsub = subscribeTeacherNotifications(ids, (notifs) => {
+      setNotifications(notifs);
+    });
+    return () => unsub();
+  }, [user?.uid, user?.id, user?.collegeId, user?.role]);
 
   /**
    * Teacher submits attendance — writes to Firestore.
@@ -280,14 +342,76 @@ export const AttendanceProvider = ({ children }) => {
     return notifications;
   }, [notifications]);
 
-  const markNotificationRead = useCallback(async (notifId) => {
-    // Optimistic update
-    setNotifications(prev =>
-      prev.map(n => n.id === notifId ? { ...n, read: true } : n)
-    );
-    // Persist to Firestore
-    await firestoreMarkRead(notifId);
-  }, []);
+  const markLocalAlertRead = useCallback(
+    (alertId) => {
+      if (!alertId) return;
+      setReadLocalAlertIds((prev) => {
+        if (prev.includes(alertId)) return prev;
+        const next = [...prev, alertId].slice(-200);
+        persistReadAlertIds(next);
+        return next;
+      });
+    },
+    [persistReadAlertIds]
+  );
+
+  const markNotificationRead = useCallback(
+    async (notifId, isLocal = false) => {
+      if (!notifId) return;
+      if (isLocal || String(notifId).startsWith('local:')) {
+        markLocalAlertRead(notifId);
+        return;
+      }
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notifId ? { ...n, read: true } : n))
+      );
+      try {
+        await firestoreMarkRead(notifId);
+      } catch (e) {
+        console.warn('markNotificationRead failed:', e.message);
+      }
+    },
+    [markLocalAlertRead]
+  );
+
+  const markAllNotificationsRead = useCallback(
+    async (localIds = []) => {
+      const unreadFirestoreIds = notifications.filter((n) => !n.read && n.id).map((n) => n.id);
+      if (unreadFirestoreIds.length > 0) {
+        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+        try {
+          await markAllFirestoreNotificationsRead(unreadFirestoreIds);
+        } catch (e) {
+          console.warn('markAllFirestoreNotificationsRead failed:', e.message);
+        }
+      }
+      if (Array.isArray(localIds) && localIds.length > 0) {
+        setReadLocalAlertIds((prev) => {
+          const merged = Array.from(new Set([...prev, ...localIds])).slice(-200);
+          persistReadAlertIds(merged);
+          return merged;
+        });
+      }
+    },
+    [notifications, persistReadAlertIds]
+  );
+
+  const sendStudentAlert = useCallback(
+    async ({ student, subject, section, pct, isTodayAbsent = false, date }) => {
+      return sendStudentAlertNotification({
+        student,
+        subject,
+        section,
+        pct,
+        teacherId: user?.uid || user?.id || user?.collegeId || '',
+        teacherName: user?.name || 'Faculty',
+        collegeCode,
+        isTodayAbsent,
+        date,
+      });
+    },
+    [user?.uid, user?.id, user?.collegeId, user?.name, collegeCode]
+  );
 
   return (
     <AttendanceContext.Provider value={{
@@ -300,19 +424,23 @@ export const AttendanceProvider = ({ children }) => {
       subscribeToSubjectAttendance,
       submitAttendance,
       getAttendanceBySessionId,
+      sendStudentAlert,
       submitting,
       // Timetable & Config
       timetables,
       collegeConfig,
-      // Student
+      // Student & Shared Notifications
       loading,
       attendanceRecords,
       notifications,
+      readLocalAlertIds,
       getStudentAttendance,
       getStudentCalendar,
       getStudentSessions,
       getStudentNotifications,
+      markLocalAlertRead,
       markNotificationRead,
+      markAllNotificationsRead,
     }}>
       {children}
     </AttendanceContext.Provider>

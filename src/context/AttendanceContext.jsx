@@ -14,7 +14,9 @@ import {
 } from '../firebase';
 import { useAuth } from './AuthContext';
 import {
+  FACULTY_CUTOFF_LABEL,
   canEditAttendanceSession,
+  canMarkAttendanceSlot,
   getSessionSubmittedAtMs,
 } from '../utils/attendancePolicy';
 
@@ -197,7 +199,7 @@ export const AttendanceProvider = ({ children }) => {
 
   /**
    * Teacher or Admin submits/updates attendance — writes to Firestore.
-   * Preserves original submission timestamp on edit and enforces 10-hour faculty lock.
+   * Preserves original submission timestamp and enforces class start time + 6:30 PM same-day faculty cutoff.
    */
   const submitAttendance = useCallback(async (sessionInfo, attendanceListArg) => {
     setSubmitting(true);
@@ -255,18 +257,21 @@ export const AttendanceProvider = ({ children }) => {
         }
       }
 
-      if (isUpdatingExisting && existingData) {
-        const access = canEditAttendanceSession({
-          session: existingData,
-          role: actorRole,
-        });
-        if (!access.allowed) {
-          const err = new Error(
-            'The 10-hour edit window has expired. Only an Admin can edit this session.'
-          );
-          err.code = 'EDIT_WINDOW_EXPIRED';
-          throw err;
-        }
+      const access =
+        isUpdatingExisting && existingData
+          ? canEditAttendanceSession({ session: existingData, role: actorRole })
+          : canMarkAttendanceSlot({
+              date: sessionInfo?.date,
+              slotTime: sessionInfo?.session || sessionInfo?.time,
+              role: actorRole,
+            });
+      if (!access.allowed) {
+        const err = new Error(
+          access.message ||
+            `Same-day faculty mark/edit window closes at ${FACULTY_CUTOFF_LABEL}. Only an Admin can edit this session.`
+        );
+        err.code = 'EDIT_WINDOW_EXPIRED';
+        throw err;
       }
 
       let sessionRef;

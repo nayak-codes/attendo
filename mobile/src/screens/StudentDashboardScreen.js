@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,28 @@ import BottomNavBar from '../components/BottomNavBar';
 import AttendanceSheetTable from '../components/AttendanceSheetTable';
 import BrandWatermark from '../components/BrandWatermark';
 import CampusServicesCard from '../components/CampusServicesCard';
+import { formatShortDate } from '../components/campus/campusStyles';
+import {
+  subscribeStudentMidMarks,
+  subscribeStudentResults,
+  subscribeAssignments,
+  subscribeAssignmentSubmissions,
+  subscribeCollegeFees,
+  subscribeOutings,
+  subscribeCirculars,
+  subscribeOpportunities,
+  subscribeOpportunityApplications,
+  subscribeAiEvents,
+  subscribeAiRegistrations,
+  subscribeFeedback,
+  submitStudentAssignment,
+  payStudentFee,
+  requestOutingPass,
+  submitCampusFeedback,
+  applyForOpportunity,
+  toggleAiRegistration,
+  pushCampusNotification,
+} from '../firebase/campusService';
 import { useAuth } from '../context/AuthContext';
 import { useAttendance } from '../context/AttendanceContext';
 import { useTheme } from '../context/ThemeContext';
@@ -30,10 +52,11 @@ const MONTH_NAMES = [
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const EMPTY_TIMETABLE = DAY_NAMES.map((day) => ({ day, classes: [] }));
+const EMPTY_LIST = [];
 
 export default function StudentDashboardScreen({ onNavigate }) {
   const insets = useSafeAreaInsets();
-  const { user, logout } = useAuth();
+  const { user, logout, colleges } = useAuth();
   const { colors, themeMode, toggleTheme } = useTheme();
   const {
     notifications,
@@ -47,6 +70,7 @@ export default function StudentDashboardScreen({ onNavigate }) {
   } = useAttendance();
 
   const [activeBottomTab, setActiveBottomTab] = useState('home');
+  const [mountMs] = useState(() => Date.now());
   const [calYear, setCalYear] = useState(new Date().getFullYear());
   const [calMonth, setCalMonth] = useState(new Date().getMonth());
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
@@ -56,6 +80,20 @@ export default function StudentDashboardScreen({ onNavigate }) {
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveDate, setLeaveDate] = useState(new Date().toISOString().split('T')[0]);
+  const [externalServiceId, setExternalServiceId] = useState(null);
+
+  const [midMarks, setMidMarks] = useState([]);
+  const [resultDoc, setResultDoc] = useState(null);
+  const [assignments, setAssignments] = useState([]);
+  const [submissions, setSubmissions] = useState([]);
+  const [fees, setFees] = useState([]);
+  const [outings, setOutings] = useState([]);
+  const [circulars, setCirculars] = useState([]);
+  const [opportunities, setOpportunities] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [aiEvents, setAiEvents] = useState([]);
+  const [aiRegistrations, setAiRegistrations] = useState([]);
+  const [feedbacks, setFeedbacks] = useState([]);
 
   const SELF_PROFILE = {
     id: 'self',
@@ -605,11 +643,195 @@ export default function StudentDashboardScreen({ onNavigate }) {
     });
   };
 
-  const notices = [
-    { tag: 'Exam', title: 'Mid-Term Schedule Released', time: 'Today', color: colors.absent },
-    { tag: 'Notice', title: 'Submit condonation below 75% by 15th Sep', time: 'Yesterday', color: colors.warning },
-    { tag: 'Library', title: 'Return issued books by 25th Sep', time: '2d ago', color: colors.accentBlue },
-  ];
+  const studentCollegeCode = String(user?.selectedCollegeCode || user?.collegeCode || '').toUpperCase().trim();
+  const activeStudentIdentity = useMemo(
+    () => ({
+      id: activeProfileId === 'self' ? user?.uid || rollNo : viewingProfile?.id || rollNo,
+      rollNo,
+      collegeId: rollNo,
+      name: viewingProfile?.name || user?.name || 'Student',
+      department: viewingProfile?.dept || user?.department || 'CSE',
+      year: viewingProfile?.year || user?.year || '3rd Year',
+      section: viewingProfile?.section || user?.section || 'A',
+      admissionType: user?.admissionType || 'Regular • Verified',
+      createdAt: user?.createdAt || '',
+      college: studentCollegeCode,
+    }),
+    [activeProfileId, user, rollNo, viewingProfile, studentCollegeCode]
+  );
+
+  const collegeRecord = useMemo(
+    () =>
+      (colleges || []).find(
+        (c) => String(c.code || '').toUpperCase().trim() === studentCollegeCode
+      ) || null,
+    [colleges, studentCollegeCode]
+  );
+
+  useEffect(() => {
+    if (!studentCollegeCode || !rollNo) {
+      return undefined;
+    }
+
+    const unsubs = [
+      subscribeStudentMidMarks(studentCollegeCode, activeStudentIdentity, setMidMarks),
+      subscribeStudentResults(studentCollegeCode, activeStudentIdentity, (list) =>
+        setResultDoc(list[0] || null)
+      ),
+      subscribeAssignments(studentCollegeCode, activeStudentIdentity, setAssignments),
+      subscribeAssignmentSubmissions(studentCollegeCode, activeStudentIdentity, setSubmissions),
+      subscribeCollegeFees(studentCollegeCode, activeStudentIdentity, setFees),
+      subscribeOutings(studentCollegeCode, activeStudentIdentity, setOutings),
+      subscribeCirculars(studentCollegeCode, setCirculars),
+      subscribeOpportunities(studentCollegeCode, setOpportunities),
+      subscribeOpportunityApplications(studentCollegeCode, activeStudentIdentity, setApplications),
+      subscribeAiEvents(studentCollegeCode, setAiEvents),
+      subscribeAiRegistrations(studentCollegeCode, activeStudentIdentity, setAiRegistrations),
+      subscribeFeedback(studentCollegeCode, activeStudentIdentity, setFeedbacks),
+    ];
+
+    return () => {
+      unsubs.forEach((u) => {
+        if (typeof u === 'function') u();
+      });
+    };
+  }, [studentCollegeCode, rollNo, activeStudentIdentity]);
+
+  const hasCampusScope = Boolean(studentCollegeCode && rollNo);
+  const liveMidMarks = hasCampusScope ? midMarks : EMPTY_LIST;
+  const liveResultDoc = hasCampusScope ? resultDoc : null;
+  const liveAssignments = hasCampusScope ? assignments : EMPTY_LIST;
+  const liveSubmissions = hasCampusScope ? submissions : EMPTY_LIST;
+  const liveFees = hasCampusScope ? fees : EMPTY_LIST;
+  const liveOutings = hasCampusScope ? outings : EMPTY_LIST;
+  const liveCirculars = hasCampusScope ? circulars : EMPTY_LIST;
+  const liveOpportunities = hasCampusScope ? opportunities : EMPTY_LIST;
+  const liveApplications = hasCampusScope ? applications : EMPTY_LIST;
+  const liveAiEvents = hasCampusScope ? aiEvents : EMPTY_LIST;
+  const liveAiRegistrations = hasCampusScope ? aiRegistrations : EMPTY_LIST;
+  const liveFeedbacks = hasCampusScope ? feedbacks : EMPTY_LIST;
+
+  const handleClearExternalService = useCallback(() => {
+    setExternalServiceId(null);
+  }, []);
+
+  const handleSubmitAssignment = useCallback(
+    async ({ assignmentId, note, link }) => {
+      await submitStudentAssignment({
+        collegeCode: studentCollegeCode,
+        assignmentId,
+        student: activeStudentIdentity,
+        note,
+        link,
+      });
+    },
+    [studentCollegeCode, activeStudentIdentity]
+  );
+
+  const handlePayFee = useCallback(
+    async (fee, paymentMethod) =>
+      payStudentFee({
+        fee,
+        student: activeStudentIdentity,
+        paymentMethod,
+      }),
+    [activeStudentIdentity]
+  );
+
+  const handleRequestOuting = useCallback(
+    async ({ reason, date, slot }) => {
+      await requestOutingPass({
+        collegeCode: studentCollegeCode,
+        student: activeStudentIdentity,
+        reason,
+        date,
+        slot,
+      });
+    },
+    [studentCollegeCode, activeStudentIdentity]
+  );
+
+  const handleSubmitFeedback = useCallback(
+    async ({ category, subject, rating, comment, anonymous }) => {
+      await submitCampusFeedback({
+        collegeCode: studentCollegeCode,
+        student: activeStudentIdentity,
+        category,
+        subject,
+        rating,
+        comment,
+        anonymous,
+      });
+    },
+    [studentCollegeCode, activeStudentIdentity]
+  );
+
+  const handleApplyOpportunity = useCallback(
+    async (opportunity, note) => {
+      const sems = Array.isArray(resultDoc?.semesters) ? resultDoc.semesters : [];
+      const cr = sems.reduce((s, r) => s + (Number(r.credits) || 0), 0);
+      const wt = sems.reduce((s, r) => s + (Number(r.sgpa) || 0) * (Number(r.credits) || 0), 0);
+      const cgpaStr = cr > 0 ? (wt / cr).toFixed(2) : resultDoc?.cgpa || '—';
+      await applyForOpportunity({
+        collegeCode: studentCollegeCode,
+        opportunity,
+        student: activeStudentIdentity,
+        note,
+        attendancePct: overallPct,
+        cgpa: cgpaStr,
+      });
+    },
+    [studentCollegeCode, activeStudentIdentity, overallPct, resultDoc]
+  );
+
+  const handleToggleAiRsvp = useCallback(
+    async (event, currentlyRegistered) => {
+      await toggleAiRegistration({
+        collegeCode: studentCollegeCode,
+        event,
+        student: activeStudentIdentity,
+        currentlyRegistered,
+      });
+    },
+    [studentCollegeCode, activeStudentIdentity]
+  );
+
+  const handleRequestProfileCorrection = useCallback(
+    async (message) => {
+      await pushCampusNotification({
+        collegeCode: studentCollegeCode,
+        recipientRole: 'admin',
+        rollNo,
+        studentId: activeStudentIdentity.id,
+        title: `Profile Correction • ${rollNo}`,
+        message: `${activeStudentIdentity.name} (${rollNo}): ${message}`,
+        type: 'info',
+        section: activeStudentIdentity.section,
+      });
+    },
+    [studentCollegeCode, rollNo, activeStudentIdentity]
+  );
+
+  const notices = useMemo(
+    () =>
+      (liveCirculars || []).slice(0, 4).map((c) => {
+        const cat = c.category || 'Academic';
+        const color =
+          cat === 'Urgent' || cat === 'Exam'
+            ? colors.absent
+            : cat === 'Event'
+            ? colors.accentPurple
+            : colors.accentBlue;
+        return {
+          id: c.id,
+          tag: cat,
+          title: c.title,
+          time: formatShortDate(c.createdAtMs || c.date) || 'Latest',
+          color,
+        };
+      }),
+    [liveCirculars, colors.absent, colors.accentPurple, colors.accentBlue]
+  );
 
   const getLeaveBadgeStyle = (status) => {
     if (status === 'Approved') return { color: colors.present, bg: colors.presentBg };
@@ -625,6 +847,107 @@ export default function StudentDashboardScreen({ onNavigate }) {
   });
   const activeSubjectsList = subjects.filter(([, v]) => v.total > 0);
 
+  const studentLiveNotifications = (() => {
+    const items = [];
+    const todayDateStr = new Date().toISOString().split('T')[0];
+
+    if (activeNowClass) {
+      items.push({
+        id: `local:student_live_${todayDateStr}_${activeNowClass.subject}_${activeNowClass.time}`,
+        type: 'live',
+        title: 'Live Class In Progress',
+        context: `${activeNowClass.subject} • ${activeNowClass.time}`,
+        message: `Currently scheduled in ${activeNowClass.room}.`,
+        date: todayDateStr,
+        createdAtMs: mountMs,
+        actionLabel: 'Open Timetable',
+        onPress: () => setActiveBottomTab('timetable'),
+      });
+    }
+
+    subjects.forEach(([subj, stats]) => {
+      if (!stats || stats.total <= 0) return;
+      const pct = Math.round((stats.attended / stats.total) * 100);
+      if (pct < 75) {
+        const needed = Math.max(1, Math.ceil((0.75 * stats.total - stats.attended) / 0.25));
+        items.push({
+          id: `local:student_low_${todayDateStr}_${subj}_${stats.attended}_${stats.total}`,
+          type: 'low_attendance_alert',
+          title: `Low Attendance (${pct}%)`,
+          context: `${subj} • ${stats.attended}/${stats.total} classes`,
+          message: `Attend next ${needed} class${needed === 1 ? '' : 'es'} in a row to reach 75%.`,
+          date: todayDateStr,
+          actionLabel: 'Open Analytics',
+          onPress: () => setActiveBottomTab('analysis'),
+        });
+      }
+    });
+
+    if (totalClasses > 0 && overallPct >= 75) {
+      items.push({
+        id: `local:student_safe_${todayDateStr}_${overallPct}`,
+        type: 'safe',
+        title: 'Exam Eligible',
+        context: `Overall Attendance • ${overallPct}%`,
+        message:
+          overallSemesterStats.safeBunkMargin > 0
+            ? `Safe margin of ${overallSemesterStats.safeBunkMargin} class${overallSemesterStats.safeBunkMargin === 1 ? '' : 'es'} above 75%.`
+            : 'Right on 75% target — attend the next class to build a buffer.',
+        date: todayDateStr,
+        actionLabel: 'View Breakdown',
+        onPress: () => setActiveBottomTab('analysis'),
+      });
+    }
+
+    const submittedAssignIds = new Set((liveSubmissions || []).map((s) => s.assignmentId).filter(Boolean));
+    const pendingAssigns = (liveAssignments || []).filter((a) => !submittedAssignIds.has(a.id));
+    if (pendingAssigns.length > 0) {
+      items.push({
+        id: `local:student_assign_${pendingAssigns.length}_${pendingAssigns[0].id}`,
+        type: 'info',
+        title: `${pendingAssigns.length} Pending Assignment${pendingAssigns.length === 1 ? '' : 's'}`,
+        context: `${pendingAssigns[0].subject} • ${pendingAssigns[0].title}`,
+        message: 'Tap to submit your work before the deadline.',
+        date: todayDateStr,
+        createdAtMs: pendingAssigns[0].createdAtMs || mountMs,
+        actionLabel: 'Open Assignments',
+        onPress: () => setExternalServiceId('assignment'),
+      });
+    }
+
+    const dueFeesList = (liveFees || []).filter((f) => f.status !== 'Paid');
+    if (dueFeesList.length > 0) {
+      items.push({
+        id: `local:student_fee_${dueFeesList.length}_${dueFeesList[0].id}`,
+        type: 'low_attendance_alert',
+        title: `${dueFeesList.length} Fee Payment Due`,
+        context: `${dueFeesList[0].title} • ₹${Number(dueFeesList[0].amount || 0).toLocaleString('en-IN')}`,
+        message: 'Open Payments to pay online and download your receipt.',
+        date: todayDateStr,
+        createdAtMs: dueFeesList[0].createdAtMs || mountMs,
+        actionLabel: 'Open Payments',
+        onPress: () => setExternalServiceId('payments'),
+      });
+    }
+
+    if ((liveCirculars || []).length > 0) {
+      const latestCirc = liveCirculars[0];
+      items.push({
+        id: `local:student_circular_${latestCirc.id}`,
+        type: latestCirc.category === 'Urgent' || latestCirc.category === 'Exam' ? 'absent_alert' : 'info',
+        title: `Circular • ${latestCirc.category || 'Academic'}`,
+        context: latestCirc.title,
+        message: latestCirc.body || 'Tap to view the full college circular.',
+        date: todayDateStr,
+        createdAtMs: latestCirc.createdAtMs || mountMs,
+        actionLabel: 'Read Circular',
+        onPress: () => setExternalServiceId('circulars'),
+      });
+    }
+
+    return items;
+  })();
+
   return (
     <View style={[styles.container, { backgroundColor: colors.bgPrimary }]}>
       <HeaderBar
@@ -638,6 +961,8 @@ export default function StudentDashboardScreen({ onNavigate }) {
         onSwitchProfile={handleSwitchProfile}
         onAddProfile={handleAddProfile}
         onRemoveProfile={handleRemoveProfile}
+        extraNotifications={studentLiveNotifications}
+        onNotificationPress={() => setActiveBottomTab('analysis')}
       />
 
       <ScrollView
@@ -753,18 +1078,35 @@ export default function StudentDashboardScreen({ onNavigate }) {
             {/* Campus Services Quick Grid */}
             <CampusServicesCard
               subjects={subjects.map(([name]) => name)}
-              notices={notices}
               overallPct={overallPct}
               totalClasses={totalClasses}
               todayClassCount={todaySchedule.length}
-              isClassLive={Boolean(activeNowClass)}
-              userProfile={{
-                college: user?.selectedCollegeCode || user?.collegeCode || '',
-                department: viewingProfile?.dept || user?.department || 'CSE',
-                year: viewingProfile?.year || user?.year || '3rd Year',
-                section: viewingProfile?.section || user?.section || 'A',
+              userProfile={activeStudentIdentity}
+              collegeRecord={collegeRecord}
+              campusData={{
+                midMarks: liveMidMarks,
+                resultDoc: liveResultDoc,
+                assignments: liveAssignments,
+                submissions: liveSubmissions,
+                fees: liveFees,
+                outings: liveOutings,
+                circulars: liveCirculars,
+                opportunities: liveOpportunities,
+                applications: liveApplications,
+                aiEvents: liveAiEvents,
+                aiRegistrations: liveAiRegistrations,
+                feedbacks: liveFeedbacks,
               }}
               onOpenTab={handleSelectBottomTab}
+              onSubmitAssignment={handleSubmitAssignment}
+              onPayFee={handlePayFee}
+              onRequestOuting={handleRequestOuting}
+              onSubmitFeedback={handleSubmitFeedback}
+              onApplyOpportunity={handleApplyOpportunity}
+              onToggleAiRsvp={handleToggleAiRsvp}
+              onRequestProfileCorrection={handleRequestProfileCorrection}
+              externalServiceId={externalServiceId}
+              onExternalServiceHandled={handleClearExternalService}
             />
 
             {/* Today's Classes */}
@@ -918,27 +1260,40 @@ export default function StudentDashboardScreen({ onNavigate }) {
                 { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
               ]}
             >
-              <Text style={[styles.cardHeading, { color: colors.textPrimary, marginBottom: 8 }]}>
-                Notices
-              </Text>
-              {notices.map((notice, idx) => (
-                <View
-                  key={idx}
-                  style={[
-                    styles.noticeItem,
-                    idx < notices.length - 1 && {
-                      borderBottomWidth: 1,
-                      borderBottomColor: colors.borderSubtle,
-                    },
-                  ]}
-                >
-                  <View style={[styles.noticeDot, { backgroundColor: notice.color }]} />
-                  <Text style={[styles.noticeTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-                    {notice.title}
-                  </Text>
-                  <Text style={[styles.noticeTime, { color: colors.textMuted }]}>{notice.time}</Text>
-                </View>
-              ))}
+              <View style={styles.cardTitleRow}>
+                <Text style={[styles.cardHeading, { color: colors.textPrimary }]}>
+                  Notices
+                </Text>
+                <TouchableOpacity onPress={() => setExternalServiceId('circulars')}>
+                  <Text style={[styles.linkAction, { color: colors.accentBlue }]}>View all</Text>
+                </TouchableOpacity>
+              </View>
+              {notices.length === 0 ? (
+                <Text style={[styles.mutedEmpty, { color: colors.textMuted }]}>
+                  No official circulars published yet.
+                </Text>
+              ) : (
+                notices.map((notice, idx) => (
+                  <TouchableOpacity
+                    key={notice.id || idx}
+                    activeOpacity={0.75}
+                    onPress={() => setExternalServiceId('circulars')}
+                    style={[
+                      styles.noticeItem,
+                      idx < notices.length - 1 && {
+                        borderBottomWidth: 1,
+                        borderBottomColor: colors.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.noticeDot, { backgroundColor: notice.color }]} />
+                    <Text style={[styles.noticeTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                      {notice.title}
+                    </Text>
+                    <Text style={[styles.noticeTime, { color: colors.textMuted }]}>{notice.time}</Text>
+                  </TouchableOpacity>
+                ))
+              )}
             </View>
 
             {/* Leave Requests */}
@@ -1038,156 +1393,277 @@ export default function StudentDashboardScreen({ onNavigate }) {
         )}
 
         {/* ══════ TAB 2: ANALYTICS ══════ */}
-        {activeBottomTab === 'analysis' && (
-          <View style={styles.sectionStack}>
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
-              ]}
-            >
-              <View style={styles.analyticsTopRow}>
-                <View>
-                  <Text style={[styles.analyticsBigPct, { color: overallSemesterStats.pct >= 75 ? colors.present : colors.absent }]}>
-                    {overallSemesterStats.pctFormatted}%
-                  </Text>
-                  <Text style={[styles.smallSub, { color: colors.textMuted }]}>
-                    Overall Attendance
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.miniPill,
-                    {
-                      backgroundColor:
-                        overallSemesterStats.pct >= 75 ? colors.presentBg : colors.absentBg,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '700',
-                      color: overallSemesterStats.pct >= 75 ? colors.present : colors.absent,
-                    }}
+        {activeBottomTab === 'analysis' && (() => {
+          const semPct = overallSemesterStats.pct;
+          const semHasData = overallSemesterStats.totalHeld > 0;
+          const semSafe = semPct >= 75;
+          const semWarn = !semSafe && semPct >= 65;
+          const semAccent = !semHasData
+            ? colors.textMuted
+            : semSafe
+            ? colors.present
+            : semWarn
+            ? colors.warning
+            : colors.absent;
+          const semBg = !semHasData
+            ? colors.bgGlass
+            : semSafe
+            ? colors.presentBg
+            : semWarn
+            ? colors.warningBg
+            : colors.absentBg;
+          const semBorder = !semHasData
+            ? colors.borderSubtle
+            : semSafe
+            ? colors.presentBorder
+            : semWarn
+            ? colors.warningBorder
+            : colors.absentBorder;
+
+          const marginToneBg = !semSafe
+            ? colors.absentBg
+            : overallSemesterStats.safeBunkMargin > 0
+            ? colors.presentBg
+            : colors.warningBg;
+          const marginToneBorder = !semSafe
+            ? colors.absentBorder
+            : overallSemesterStats.safeBunkMargin > 0
+            ? colors.presentBorder
+            : colors.warningBorder;
+          const marginToneColor = !semSafe
+            ? colors.absent
+            : overallSemesterStats.safeBunkMargin > 0
+            ? colors.present
+            : colors.warning;
+
+          return (
+            <View style={styles.sectionStack}>
+              <View
+                style={[
+                  styles.card,
+                  styles.analyticsHeroCard,
+                  { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+                ]}
+              >
+                <View style={styles.analyticsTopRow}>
+                  <View>
+                    <Text style={[styles.analyticsEyebrow, { color: colors.textMuted }]}>
+                      OVERALL ATTENDANCE
+                    </Text>
+                    <View style={styles.analyticsPctLine}>
+                      <Text style={[styles.analyticsBigPct, { color: colors.textPrimary }]}>
+                        {overallSemesterStats.pctFormatted}%
+                      </Text>
+                      {semHasData && (
+                        <Text style={[styles.analyticsRatioSub, { color: colors.textMuted }]}>
+                          {overallSemesterStats.totalAttended}/{overallSemesterStats.totalHeld} classes
+                        </Text>
+                      )}
+                    </View>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.analyticsStatusBadge,
+                      { backgroundColor: semBg, borderColor: semBorder },
+                    ]}
                   >
-                    {overallSemesterStats.pct >= 75 ? 'Exam Eligible' : 'Below 75%'}
-                  </Text>
+                    <View style={[styles.statusBadgeDot, { backgroundColor: semAccent }]} />
+                    <Text style={[styles.analyticsStatusText, { color: semAccent }]}>
+                      {!semHasData
+                        ? 'No Classes'
+                        : semSafe
+                        ? 'Exam Eligible'
+                        : 'Below 75%'}
+                    </Text>
+                  </View>
                 </View>
+
+                <View style={styles.analyticsProgressBlock}>
+                  <View style={[styles.progressTrack, { backgroundColor: colors.bgGlass }]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${Math.min(100, Math.max(0, semPct))}%`,
+                          backgroundColor: semAccent,
+                        },
+                      ]}
+                    />
+                    <View style={[styles.targetMarker, { backgroundColor: colors.textPrimary }]} />
+                  </View>
+                  <View style={styles.analyticsProgressCaption}>
+                    <Text style={[styles.analyticsCaptionText, { color: colors.textMuted }]}>
+                      Semester progress
+                    </Text>
+                    <Text style={[styles.analyticsCaptionTarget, { color: colors.textSecondary }]}>
+                      75% minimum required
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.analyticsStatGrid}>
+                  <View
+                    style={[
+                      styles.analyticsStatTile,
+                      { backgroundColor: colors.bgGlass, borderColor: colors.borderSubtle },
+                    ]}
+                  >
+                    <Text style={[styles.statColNum, { color: colors.textPrimary }]}>
+                      {overallSemesterStats.totalHeld}
+                    </Text>
+                    <Text style={[styles.statColLbl, { color: colors.textMuted }]}>Held</Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.analyticsStatTile,
+                      { backgroundColor: colors.presentBg, borderColor: colors.presentBorder },
+                    ]}
+                  >
+                    <Text style={[styles.statColNum, { color: colors.present }]}>
+                      {overallSemesterStats.totalAttended}
+                    </Text>
+                    <Text style={[styles.statColLbl, { color: colors.presentText || colors.present }]}>
+                      Attended
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.analyticsStatTile,
+                      { backgroundColor: colors.absentBg, borderColor: colors.absentBorder },
+                    ]}
+                  >
+                    <Text style={[styles.statColNum, { color: colors.absent }]}>
+                      {overallSemesterStats.totalMissed}
+                    </Text>
+                    <Text style={[styles.statColLbl, { color: colors.absentText || colors.absent }]}>
+                      Missed
+                    </Text>
+                  </View>
+                </View>
+
+                {semHasData && (
+                  <View
+                    style={[
+                      styles.marginBanner,
+                      { backgroundColor: marginToneBg, borderColor: marginToneBorder },
+                    ]}
+                  >
+                    <Ionicons
+                      name={
+                        !semSafe
+                          ? 'alert-circle-outline'
+                          : overallSemesterStats.safeBunkMargin > 0
+                          ? 'shield-checkmark-outline'
+                          : 'information-circle-outline'
+                      }
+                      size={16}
+                      color={marginToneColor}
+                    />
+                    <Text style={[styles.marginBannerText, { color: colors.textPrimary }]}>
+                      {!semSafe
+                        ? `Attend next ${overallSemesterStats.classesNeededTo75} class${
+                            overallSemesterStats.classesNeededTo75 === 1 ? '' : 'es'
+                          } to reach 75%.`
+                        : overallSemesterStats.safeBunkMargin > 0
+                        ? `Safe margin: ${overallSemesterStats.safeBunkMargin} class${
+                            overallSemesterStats.safeBunkMargin === 1 ? '' : 'es'
+                          } above 75%.`
+                        : 'On the 75% target — attend the next class to build a buffer.'}
+                    </Text>
+                  </View>
+                )}
               </View>
 
-              <View style={[styles.statTripleRow, { paddingTop: 14, borderTopWidth: 1, borderTopColor: colors.borderSubtle }]}>
-                <View style={styles.statCol}>
-                  <Text style={[styles.statColNum, { color: colors.textPrimary }]}>
-                    {overallSemesterStats.totalHeld}
-                  </Text>
-                  <Text style={[styles.statColLbl, { color: colors.textMuted }]}>Held</Text>
-                </View>
-                <View style={[styles.vDivider, { backgroundColor: colors.borderSubtle }]} />
-                <View style={styles.statCol}>
-                  <Text style={[styles.statColNum, { color: colors.present }]}>
-                    {overallSemesterStats.totalAttended}
-                  </Text>
-                  <Text style={[styles.statColLbl, { color: colors.textMuted }]}>Attended</Text>
-                </View>
-                <View style={[styles.vDivider, { backgroundColor: colors.borderSubtle }]} />
-                <View style={styles.statCol}>
-                  <Text style={[styles.statColNum, { color: colors.absent }]}>
-                    {overallSemesterStats.totalMissed}
-                  </Text>
-                  <Text style={[styles.statColLbl, { color: colors.textMuted }]}>Missed</Text>
-                </View>
-              </View>
-
-              {overallSemesterStats.totalHeld > 0 && (
-                <View style={[styles.marginBanner, { backgroundColor: colors.bgGlass }]}>
-                  <Ionicons
-                    name={overallSemesterStats.pct >= 75 ? 'shield-checkmark-outline' : 'alert-circle-outline'}
-                    size={16}
-                    color={overallSemesterStats.pct >= 75 ? colors.present : colors.absent}
-                  />
-                  <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary, flex: 1 }}>
-                    {overallSemesterStats.pct >= 75
-                      ? `Safe margin: ${overallSemesterStats.safeBunkMargin} class${overallSemesterStats.safeBunkMargin === 1 ? '' : 'es'} above 75%.`
-                      : `Attend next ${overallSemesterStats.classesNeededTo75} class${overallSemesterStats.classesNeededTo75 === 1 ? '' : 'es'} to reach 75%.`}
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            <View style={[styles.segmentBar, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}>
-              {[
-                { id: 'overall', label: 'Overall' },
-                { id: 'today', label: 'Today' },
-                { id: 'yesterday', label: 'Yesterday' },
-                { id: 'custom', label: 'Custom' },
-              ].map((f) => {
-                const isActive = studentAnalysisFilter === f.id;
-                return (
-                  <TouchableOpacity
-                    key={f.id}
-                    activeOpacity={0.75}
-                    style={[styles.segmentItem, isActive && { backgroundColor: colors.accentBlue }]}
-                    onPress={() => {
-                      setStudentAnalysisFilter(f.id);
-                      if (f.id === 'custom') openCustomDateModal();
-                    }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: isActive ? '700' : '600',
-                        color: isActive ? '#FFFFFF' : colors.textSecondary,
+              <View style={[styles.segmentBar, { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle }]}>
+                {[
+                  { id: 'overall', label: 'Overall' },
+                  { id: 'today', label: 'Today' },
+                  { id: 'yesterday', label: 'Yesterday' },
+                  { id: 'custom', label: 'Custom', icon: 'calendar-outline' },
+                ].map((f) => {
+                  const isActive = studentAnalysisFilter === f.id;
+                  return (
+                    <TouchableOpacity
+                      key={f.id}
+                      activeOpacity={0.75}
+                      style={[
+                        styles.segmentItem,
+                        isActive && [styles.segmentItemActive, { backgroundColor: colors.accentBlue }],
+                      ]}
+                      onPress={() => {
+                        setStudentAnalysisFilter(f.id);
+                        if (f.id === 'custom') openCustomDateModal();
                       }}
                     >
-                      {f.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                      <View style={styles.segmentInner}>
+                        {f.icon ? (
+                          <Ionicons
+                            name={f.icon}
+                            size={12}
+                            color={isActive ? '#FFFFFF' : colors.textSecondary}
+                          />
+                        ) : null}
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            fontSize: 12,
+                            fontWeight: isActive ? '700' : '600',
+                            color: isActive ? '#FFFFFF' : colors.textSecondary,
+                          }}
+                        >
+                          {f.label}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
 
-            <AttendanceSheetTable
-              title="Subject Breakdown"
-              subtitle={
-                studentAnalysisFilter === 'today'
-                  ? 'Today'
-                  : studentAnalysisFilter === 'yesterday'
-                  ? 'Yesterday'
-                  : studentAnalysisFilter === 'custom'
-                  ? formatRangeLabel(customStartDate, customEndDate)
-                  : 'Overall'
-              }
-              onSubtitlePress={
-                studentAnalysisFilter === 'custom' ? openCustomDateModal : undefined
-              }
-              rows={activeTableData}
-              totalHeld={totalAnalysisClasses}
-              totalAttended={totalAnalysisAttended}
-              overallPct={overallAnalysisPct}
-              overallPctFormatted={overallAnalysisPctFormatted}
-              showBunkHint={true}
-              emptyTitle="No classes recorded"
-              emptySubtitle={
-                studentAnalysisFilter === 'today'
-                  ? 'No classes marked today.'
-                  : studentAnalysisFilter === 'yesterday'
-                  ? 'No classes marked yesterday.'
-                  : studentAnalysisFilter === 'custom'
-                  ? `No classes recorded for ${formatRangeLabel(customStartDate, customEndDate)}.`
-                  : 'No attendance records found.'
-              }
-              emptyActionLabel={
-                studentAnalysisFilter !== 'overall' ? 'Show Overall' : undefined
-              }
-              onEmptyAction={
-                studentAnalysisFilter !== 'overall'
-                  ? () => setStudentAnalysisFilter('overall')
-                  : undefined
-              }
-            />
-          </View>
-        )}
+              <AttendanceSheetTable
+                title="Subject Breakdown"
+                subtitle={
+                  studentAnalysisFilter === 'today'
+                    ? 'Today'
+                    : studentAnalysisFilter === 'yesterday'
+                    ? 'Yesterday'
+                    : studentAnalysisFilter === 'custom'
+                    ? formatRangeLabel(customStartDate, customEndDate)
+                    : 'Overall'
+                }
+                onSubtitlePress={
+                  studentAnalysisFilter === 'custom' ? openCustomDateModal : undefined
+                }
+                rows={activeTableData}
+                totalHeld={totalAnalysisClasses}
+                totalAttended={totalAnalysisAttended}
+                overallPct={overallAnalysisPct}
+                overallPctFormatted={overallAnalysisPctFormatted}
+                showBunkHint={true}
+                emptyTitle="No classes recorded"
+                emptySubtitle={
+                  studentAnalysisFilter === 'today'
+                    ? 'No classes marked today.'
+                    : studentAnalysisFilter === 'yesterday'
+                    ? 'No classes marked yesterday.'
+                    : studentAnalysisFilter === 'custom'
+                    ? `No classes recorded for ${formatRangeLabel(customStartDate, customEndDate)}.`
+                    : 'No attendance records found.'
+                }
+                emptyActionLabel={
+                  studentAnalysisFilter !== 'overall' ? 'Show Overall' : undefined
+                }
+                onEmptyAction={
+                  studentAnalysisFilter !== 'overall'
+                    ? () => setStudentAnalysisFilter('overall')
+                    : undefined
+                }
+              />
+            </View>
+          );
+        })()}
 
         {/* ══════ TAB 3: CALENDAR ══════ */}
         {activeBottomTab === 'calendar' && (
@@ -2171,25 +2647,103 @@ const styles = StyleSheet.create({
   },
   callBtnText: { fontSize: 12, fontWeight: '700' },
 
+  analyticsHeroCard: {
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
   analyticsTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
+    alignItems: 'flex-start',
+    gap: 10,
   },
-  analyticsBigPct: { fontSize: 30, fontWeight: '800', letterSpacing: -0.5 },
+  analyticsEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    marginBottom: 4,
+  },
+  analyticsPctLine: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+  },
+  analyticsBigPct: { fontSize: 32, fontWeight: '800', letterSpacing: -0.7 },
+  analyticsRatioSub: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  analyticsStatusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  statusBadgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  analyticsStatusText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  analyticsProgressBlock: {
+    marginTop: 14,
+  },
+  analyticsProgressCaption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  analyticsCaptionText: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  analyticsCaptionTarget: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  analyticsStatGrid: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 14,
+  },
+  analyticsStatTile: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
   marginBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    borderRadius: 10,
-    padding: 11,
-    marginTop: 14,
+    borderRadius: 11,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 12,
+  },
+  marginBannerText: {
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+    lineHeight: 17,
   },
 
   segmentBar: {
     flexDirection: 'row',
-    borderRadius: 12,
+    borderRadius: 13,
     padding: 4,
     borderWidth: 1,
     gap: 4,
@@ -2199,7 +2753,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: 9,
+  },
+  segmentItemActive: {
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  segmentInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
 
   monthlyAnalysisBtn: {

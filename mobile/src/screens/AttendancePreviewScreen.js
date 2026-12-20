@@ -6,7 +6,11 @@ import HeaderBar from '../components/HeaderBar';
 import { useAttendance } from '../context/AttendanceContext';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { canEditAttendanceSession } from '../utils/attendancePolicy';
+import {
+  FACULTY_CUTOFF_LABEL,
+  canEditAttendanceSession,
+  canMarkAttendanceSlot,
+} from '../utils/attendancePolicy';
 
 export default function AttendancePreviewScreen({ data, onNavigate }) {
   const insets = useSafeAreaInsets();
@@ -25,19 +29,21 @@ export default function AttendancePreviewScreen({ data, onNavigate }) {
   const ratePct = students.length > 0 ? Math.round((presentCount / students.length) * 100) : 0;
 
   const handleSubmit = async () => {
-    if (sessionInfo?.isEdit) {
-      const access = canEditAttendanceSession({
-        session: sessionInfo,
-        role: actorRole,
-      });
-      if (!access.allowed) {
-        Alert.alert(
-          'Edit Window Expired',
-          'The 10-hour faculty edit window has expired. Only an Admin can edit this session.',
-          [{ text: 'OK', onPress: () => onNavigate(returnScreen) }]
-        );
-        return;
-      }
+    const access = sessionInfo?.isEdit
+      ? canEditAttendanceSession({ session: sessionInfo, role: actorRole })
+      : canMarkAttendanceSlot({
+          date: sessionInfo?.date,
+          slotTime: sessionInfo?.session || sessionInfo?.time,
+          role: actorRole,
+        });
+    if (!access.allowed) {
+      Alert.alert(
+        access.reason === 'before_class_time' ? 'Class Not Started Yet' : 'Attendance Window Closed',
+        access.message ||
+          `Faculty can mark or edit same-day attendance until ${FACULTY_CUTOFF_LABEL}. Only an Admin can edit after that.`,
+        [{ text: 'OK', onPress: () => onNavigate(returnScreen) }]
+      );
+      return;
     }
 
     setSubmitting(true);

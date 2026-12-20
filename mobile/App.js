@@ -125,8 +125,10 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    minHeight: 0,
   },
   screenWrapper: {
     flex: 1,
+    minHeight: 0,
   },
 });

@@ -21,13 +21,34 @@ import {
   GraduationCap,
   AlertTriangle,
   Search,
+  Sparkles,
+  FileText,
+  Megaphone,
+  Footprints,
+  Briefcase,
+  Star,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useAttendance } from '../context/AttendanceContext';
 import { db, collection, query, where, onSnapshot } from '../firebase';
+import WebCampusTools from '../components/WebCampusTools';
 import {
+  subscribeAssignments,
+  subscribeAssignmentSubmissions,
+  subscribeCirculars,
+  subscribeOutings,
+  subscribeOpportunities,
+  subscribeOpportunityApplications,
+  subscribeAiEvents,
+  subscribeAiRegistrations,
+  subscribeFeedback,
+} from '../utils/campusService';
+import {
+  FACULTY_CUTOFF_LABEL,
   canEditAttendanceSession,
+  canMarkAttendanceSlot,
   formatRemainingEditTime,
+  getLocalDateString,
   getSessionSubmittedAtMs,
 } from '../utils/attendancePolicy';
 import {
@@ -39,6 +60,14 @@ import './TeacherDashboard.css';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const YEAR_OPTIONS = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+
+const isCellAssignedToTeacher = (cell, tIds, tName) => {
+  if (!cell || !cell.subject) return false;
+  const idMatch = cell.teacherId && tIds.has(String(cell.teacherId).trim());
+  const nameMatch =
+    cell.teacherName && tName && String(cell.teacherName).toLowerCase().trim() === tName;
+  return Boolean(idMatch || nameMatch);
+};
 const SESSION_OPTIONS = [
   'Session 1 (9:00 AM)',
   'Session 2 (10:00 AM)',
@@ -90,28 +119,72 @@ const TABS = [
   { id: 'home', Icon: LayoutDashboard, label: 'Dashboard' },
   { id: 'timetable', Icon: CalendarDays, label: 'Timetable' },
   { id: 'analytics', Icon: GraduationCap, label: 'My Classes & Analytics' },
+  { id: 'campus', Icon: Sparkles, label: 'Campus Tools' },
   { id: 'attendance', Icon: ClipboardCheck, label: 'Mark Attendance' },
   { id: 'sessions', Icon: BarChart3, label: 'Sessions' },
 ];
+
+const EMPTY_LIST = [];
 
 const TeacherDashboard = () => {
   const { user } = useAuth();
   const { sessions, liveTeacherSessions, getAttendanceBySessionId, timetables, collegeConfig } = useAttendance();
   const navigate = useNavigate();
 
-  const today = new Date().toISOString().split('T')[0];
-  const realDayName = DAYS[new Date().getDay()];
-  const collegeCode = user?.selectedCollegeCode || user?.collegeCode || '';
-
   const [activeTab, setActiveTab] = useState('home');
-  const [selectedDay, setSelectedDay] = useState(realDayName);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const today = getLocalDateString(nowMs);
+  const realDayName = DAYS[new Date(nowMs).getDay()];
+  const collegeCode = user?.selectedCollegeCode || user?.collegeCode || '';
+  const [selectedDay, setSelectedDay] = useState(realDayName);
 
   // Live college students & attendance sessions for teacher's class analytics
   const [collegeStudents, setCollegeStudents] = useState([]);
   const [selectedClassKey, setSelectedClassKey] = useState('');
   const [analyticsSearch, setAnalyticsSearch] = useState('');
   const [analyticsFilter, setAnalyticsFilter] = useState('all'); // 'all' | 'risk' | 'critical' | 'good'
+
+  // Live Campus Services data for Faculty quick buttons & Campus Tools workspace
+  const [campusTool, setCampusTool] = useState('midMarks');
+  const [assignments, setAssignments] = useState([]);
+  const [submissions, setSubmissions] = useState([]);
+  const [circulars, setCirculars] = useState([]);
+  const [outings, setOutings] = useState([]);
+  const [opportunities, setOpportunities] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [aiEvents, setAiEvents] = useState([]);
+  const [aiRegistrations, setAiRegistrations] = useState([]);
+  const [feedbacks, setFeedbacks] = useState([]);
+
+  useEffect(() => {
+    if (!collegeCode) return undefined;
+    const unsubs = [
+      subscribeAssignments(collegeCode, setAssignments),
+      subscribeAssignmentSubmissions(collegeCode, setSubmissions),
+      subscribeCirculars(collegeCode, setCirculars),
+      subscribeOutings(collegeCode, setOutings),
+      subscribeOpportunities(collegeCode, setOpportunities),
+      subscribeOpportunityApplications(collegeCode, setApplications),
+      subscribeAiEvents(collegeCode, setAiEvents),
+      subscribeAiRegistrations(collegeCode, setAiRegistrations),
+      subscribeFeedback(collegeCode, setFeedbacks),
+    ];
+    return () => {
+      unsubs.forEach((u) => {
+        if (typeof u === 'function') u();
+      });
+    };
+  }, [collegeCode]);
+
+  const liveAssignments = collegeCode ? assignments : EMPTY_LIST;
+  const liveSubmissions = collegeCode ? submissions : EMPTY_LIST;
+  const liveCirculars = collegeCode ? circulars : EMPTY_LIST;
+  const liveOutings = collegeCode ? outings : EMPTY_LIST;
+  const liveOpportunities = collegeCode ? opportunities : EMPTY_LIST;
+  const liveApplications = collegeCode ? applications : EMPTY_LIST;
+  const liveAiEvents = collegeCode ? aiEvents : EMPTY_LIST;
+  const liveAiRegistrations = collegeCode ? aiRegistrations : EMPTY_LIST;
+  const liveFeedbacks = collegeCode ? feedbacks : EMPTY_LIST;
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30000);
@@ -137,15 +210,15 @@ const TeacherDashboard = () => {
     return () => unsub();
   }, [collegeCode]);
 
-  // Extract structured sectionAllocations + timetable slots + legacy fallback
+  // Derive allocated classes strictly from active schedule (timetables)
   const allocatedClasses = useMemo(() => {
     const list = [];
     const seen = new Set();
     const pushClass = (dept, year, sectionName, subject) => {
-      const secClean = (sectionName || 'A').trim();
+      const secClean = (sectionName || '').trim();
       const yrClean = (year || '3rd Year').trim();
       const subClean = (subject || '').trim();
-      if (!subClean) return;
+      if (!secClean || !subClean) return;
       const key = `${secClean.toUpperCase()}_${yrClean.toUpperCase()}_${subClean.toUpperCase()}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -158,18 +231,6 @@ const TeacherDashboard = () => {
       });
     };
 
-    if (Array.isArray(user?.sectionAllocations) && user.sectionAllocations.length > 0) {
-      user.sectionAllocations.forEach((alloc) => {
-        const subjs = Array.isArray(alloc.subjects) && alloc.subjects.length > 0
-          ? alloc.subjects
-          : user?.assignedSubjects || [user?.subject || 'Operating Systems'];
-        subjs.forEach((sub) => {
-          pushClass(alloc.department || user?.department, alloc.year, alloc.section, sub);
-        });
-      });
-    }
-
-    // Also include classes directly assigned in Timetable Builder
     const tIds = new Set(
       [user?.id, user?.uid, user?.collegeId].filter(Boolean).map((v) => String(v).trim())
     );
@@ -177,72 +238,98 @@ const TeacherDashboard = () => {
 
     (timetables || []).forEach((tt) => {
       const schedule = tt.schedule || {};
-      DAYS.forEach((d) => {
-        (schedule[d] || []).forEach((cell) => {
-          if (!cell || !cell.subject) return;
-          const hasExplicitTeacher = Boolean(cell.teacherId || cell.teacherName);
-          const idMatch = cell.teacherId && tIds.has(String(cell.teacherId).trim());
-          const nameMatch =
-            cell.teacherName && tName && cell.teacherName.toLowerCase().trim() === tName;
-          const legacySubjMatch =
-            !hasExplicitTeacher && user?.assignedSubjects?.includes(cell.subject);
-          if (idMatch || nameMatch || legacySubjMatch) {
+      Object.values(schedule).forEach((entry) => {
+        const cells = Array.isArray(entry)
+          ? entry
+          : entry && typeof entry === 'object'
+          ? [entry]
+          : [];
+        cells.forEach((cell) => {
+          if (isCellAssignedToTeacher(cell, tIds, tName)) {
             pushClass(tt.department || user?.department, tt.year, tt.section, cell.subject);
           }
         });
       });
     });
 
-    if (list.length === 0) {
-      const secs = user?.assignedSections?.length
-        ? user.assignedSections
-        : user?.sections?.length
-        ? user.sections
-        : user?.section
-        ? Array.isArray(user.section)
-          ? user.section
-          : [user.section]
-        : [];
-      const subjs = user?.assignedSubjects?.length
-        ? user.assignedSubjects
-        : user?.subject
-        ? Array.isArray(user.subject)
-          ? user.subject
-          : [user.subject]
-        : [];
-      secs.forEach((sec) =>
-        subjs.forEach((sub) => pushClass(user?.department || 'CSE', '3rd Year', sec, sub))
-      );
-    }
-
     return list;
   }, [user, timetables]);
 
-  const assignedSections = useMemo(() => {
-    const fromAlloc = [...new Set(allocatedClasses.map((c) => c.section).filter(Boolean))];
-    if (fromAlloc.length > 0) return fromAlloc;
-    if (user?.assignedSections?.length) return user.assignedSections;
-    if (user?.sections?.length) return user.sections;
-    return [];
-  }, [allocatedClasses, user]);
+  const assignedSections = useMemo(
+    () => [...new Set(allocatedClasses.map((c) => c.section).filter(Boolean))],
+    [allocatedClasses]
+  );
 
-  const assignedSubjects = useMemo(() => {
-    const fromAlloc = [...new Set(allocatedClasses.map((c) => c.subject).filter(Boolean))];
-    if (fromAlloc.length > 0) return fromAlloc;
-    if (user?.assignedSubjects?.length) return user.assignedSubjects;
-    if (user?.subject) return Array.isArray(user.subject) ? user.subject : [user.subject];
-    return [];
-  }, [allocatedClasses, user]);
+  const assignedSubjects = useMemo(
+    () => [...new Set(allocatedClasses.map((c) => c.subject).filter(Boolean))],
+    [allocatedClasses]
+  );
 
   const firstClass = allocatedClasses[0] || {};
   const [form, setForm] = useState({
     department: firstClass.department || user?.department || 'CSE',
     year: firstClass.year || '3rd Year',
-    section: firstClass.section || assignedSections[0] || 'A',
+    section: firstClass.section || assignedSections[0] || '',
     subject: firstClass.subject || assignedSubjects[0] || '',
     session: SESSION_OPTIONS[0],
     date: today,
   });
+
+  const effectiveFormYears = useMemo(() => {
+    const yrs = [...new Set(allocatedClasses.map((c) => c.year).filter(Boolean))];
+    return yrs.length > 0 ? yrs : YEAR_OPTIONS;
+  }, [allocatedClasses]);
+
+  const effectiveFormYear = effectiveFormYears.includes(form.year)
+    ? form.year
+    : effectiveFormYears[0] || '3rd Year';
+
+  const effectiveFormSections = useMemo(() => {
+    const byYear = [
+      ...new Set(
+        allocatedClasses
+          .filter((c) => c.year === effectiveFormYear)
+          .map((c) => c.section)
+          .filter(Boolean)
+      ),
+    ];
+    return byYear.length > 0 ? byYear : assignedSections;
+  }, [allocatedClasses, effectiveFormYear, assignedSections]);
+
+  const effectiveFormSection = effectiveFormSections.includes(form.section)
+    ? form.section
+    : effectiveFormSections[0] || '';
+
+  const effectiveFormSubjects = useMemo(() => {
+    const matched = [
+      ...new Set(
+        allocatedClasses
+          .filter(
+            (c) =>
+              c.section === effectiveFormSection &&
+              (!effectiveFormYear || c.year === effectiveFormYear)
+          )
+          .map((c) => c.subject)
+          .filter(Boolean)
+      ),
+    ];
+    return matched.length > 0 ? matched : assignedSubjects;
+  }, [allocatedClasses, effectiveFormSection, effectiveFormYear, assignedSubjects]);
+
+  const effectiveFormSubject = effectiveFormSubjects.includes(form.subject)
+    ? form.subject
+    : effectiveFormSubjects[0] || '';
+
+  const effectiveFormDepartment =
+    allocatedClasses.find(
+      (c) =>
+        c.section === effectiveFormSection &&
+        c.subject === effectiveFormSubject &&
+        (!effectiveFormYear || c.year === effectiveFormYear)
+    )?.department ||
+    form.department ||
+    user?.department ||
+    'CSE';
 
   const handleChange = (e) => setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
 
@@ -330,30 +417,42 @@ const TeacherDashboard = () => {
         (s) =>
           s.date === form.date &&
           String(s.section || '').replace(/.*-/, '').toLowerCase().trim() ===
-            String(form.section || '').replace(/.*-/, '').toLowerCase().trim() &&
-          (!form.year || !s.year || yearMatches(s.year, form.year)) &&
+            String(effectiveFormSection || '').replace(/.*-/, '').toLowerCase().trim() &&
+          (!effectiveFormYear || !s.year || yearMatches(s.year, effectiveFormYear)) &&
           String(s.subject || '').toLowerCase().trim() ===
-            String(form.subject || '').toLowerCase().trim() &&
+            String(effectiveFormSubject || '').toLowerCase().trim() &&
           String(s.session || '').toLowerCase().trim() ===
             String(form.session || '').toLowerCase().trim()
       ) || null
     );
-  }, [allSessions, form]);
+  }, [allSessions, form.date, form.session, effectiveFormSection, effectiveFormYear, effectiveFormSubject]);
 
   const manualMatchAccess = manualMatchSession
     ? canEditAttendanceSession({ session: manualMatchSession, role: user?.role || 'teacher', nowMs })
-    : { allowed: true };
+    : canMarkAttendanceSlot({
+        date: form.date,
+        slotTime: form.session,
+        role: user?.role || 'teacher',
+        nowMs,
+      });
 
   const handleStart = () => {
+    if (!manualMatchAccess.allowed || !effectiveFormSection || !effectiveFormSubject) return;
+    const resolvedForm = {
+      ...form,
+      department: effectiveFormDepartment,
+      year: effectiveFormYear,
+      section: effectiveFormSection,
+      subject: effectiveFormSubject,
+    };
     if (manualMatchSession) {
-      if (!manualMatchAccess.allowed) return;
-      openSessionForEdit(manualMatchSession, form);
+      openSessionForEdit(manualMatchSession, resolvedForm);
       return;
     }
     navigate('/attendance', {
       state: {
         sessionInfo: {
-          ...form,
+          ...resolvedForm,
           collegeCode,
           isEdit: false,
         },
@@ -361,7 +460,9 @@ const TeacherDashboard = () => {
     });
   };
 
-  const handleStartFromSlot = (slot) => {
+  const handleStartFromSlot = (slot, isTodaySlot = true) => {
+    if (!isTodaySlot) return;
+    const slotSessionStr = `${slot.periodLabel} (${slot.start}–${slot.end})`;
     const existing = getExistingSessionForSlot(slot);
     if (existing) {
       const access = canEditAttendanceSession({
@@ -375,17 +476,25 @@ const TeacherDashboard = () => {
         year: slot.year,
         subject: slot.subject,
         section: slot.section,
-        session: `${slot.periodLabel} (${slot.start}–${slot.end})`,
+        session: slotSessionStr,
       });
       return;
     }
+    const slotAccess = canMarkAttendanceSlot({
+      date: today,
+      slotTime: slotSessionStr,
+      role: user?.role || 'teacher',
+      nowMs,
+    });
+    if (!slotAccess.allowed) return;
     setForm((prev) => ({
       ...prev,
       department: slot.department || prev.department,
       year: slot.year || prev.year,
       subject: slot.subject,
       section: slot.section,
-      session: `${slot.periodLabel} (${slot.start}–${slot.end})`,
+      session: slotSessionStr,
+      date: today,
     }));
     setActiveTab('attendance');
   };
@@ -408,14 +517,7 @@ const TeacherDashboard = () => {
       const schedule = tt.schedule || {};
       DAYS.forEach((d) => {
         (schedule[d] || []).forEach((cell) => {
-          if (!cell || !cell.subject) return;
-          const hasExplicitTeacher = Boolean(cell.teacherId || cell.teacherName);
-          const idMatch = cell.teacherId && tIds.has(String(cell.teacherId).trim());
-          const nameMatch =
-            cell.teacherName && tName && cell.teacherName.toLowerCase().trim() === tName;
-          const legacySubjMatch =
-            !hasExplicitTeacher && user?.assignedSubjects?.includes(cell.subject);
-          if (idMatch || nameMatch || legacySubjMatch) {
+          if (isCellAssignedToTeacher(cell, tIds, tName)) {
             const timeInfo = timelineMap[cell.period] || {
               start: '09:00',
               end: '09:50',
@@ -556,14 +658,43 @@ const TeacherDashboard = () => {
     { label: 'Avg Attendance', value: avgPctToday ? `${avgPctToday}%` : '—', Icon: BarChart3, tone: 'amber' },
   ];
 
-  const renderSlotAction = (slot, startLabel = 'Start') => {
+  const renderSlotAction = (slot, startLabel = 'Start', isTodaySlot = true) => {
+    if (!isTodaySlot) {
+      return (
+        <span className="tdc-locked-pill" title={`Scheduled for ${selectedDay}`}>
+          <Lock size={12} />
+          <span>{selectedDay.slice(0, 3)} Only</span>
+        </span>
+      );
+    }
+
     const existing = getExistingSessionForSlot(slot);
     if (!existing) {
+      const slotSessionStr = `${slot.periodLabel} (${slot.start}–${slot.end})`;
+      const slotAccess = canMarkAttendanceSlot({
+        date: today,
+        slotTime: slotSessionStr,
+        role: user?.role || 'teacher',
+        nowMs,
+      });
+      if (!slotAccess.allowed) {
+        const isBefore = slotAccess.reason === 'before_class_time';
+        return (
+          <span
+            className="tdc-locked-pill"
+            title={slotAccess.message || `Closed at ${FACULTY_CUTOFF_LABEL}`}
+          >
+            {isBefore ? <Clock size={12} /> : <Lock size={12} />}
+            <span>{isBefore ? `Opens ${slotAccess.opensLabel}` : `Closed (${FACULTY_CUTOFF_LABEL})`}</span>
+          </span>
+        );
+      }
+
       return (
         <button
           type="button"
           className="btn-primary tdc-slot-btn"
-          onClick={() => handleStartFromSlot(slot)}
+          onClick={() => handleStartFromSlot(slot, true)}
         >
           <Play size={14} />
           <span>{startLabel}</span>
@@ -587,7 +718,7 @@ const TeacherDashboard = () => {
         <button
           type="button"
           className="tdc-edit-btn"
-          onClick={() => handleStartFromSlot(slot)}
+          onClick={() => handleStartFromSlot(slot, true)}
         >
           <Pencil size={13} />
           <span>Edit ({present}P)</span>
@@ -597,7 +728,7 @@ const TeacherDashboard = () => {
     }
 
     return (
-      <span className="tdc-locked-pill" title="10-hour edit window expired — contact Admin">
+      <span className="tdc-locked-pill" title={`Edit window closed at ${FACULTY_CUTOFF_LABEL} — contact Admin`}>
         <Lock size={12} />
         <span>Marked ({present}P)</span>
       </span>
@@ -651,7 +782,7 @@ const TeacherDashboard = () => {
               </span>
             </button>
           ) : (
-            <span className="tdc-locked-pill" title="Edit available only for Admin after 10 hours">
+            <span className="tdc-locked-pill" title={`Edit available only for Admin after ${FACULTY_CUTOFF_LABEL}`}>
               <Lock size={12} />
               <span>Locked (Admin only)</span>
             </span>
@@ -780,6 +911,120 @@ const TeacherDashboard = () => {
               </div>
             )}
 
+            {/* Campus Services & Faculty Action Buttons */}
+            <div className="tdc-section-header" style={{ marginTop: 18 }}>
+              <h2 className="tdc-section-title">
+                <Sparkles size={17} />
+                <span>Campus Services &amp; Tools</span>
+              </h2>
+              <button type="button" className="tdc-see-all" onClick={() => setActiveTab('campus')}>
+                <span>Open Workspace</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+
+            <div className="tdc-campus-grid">
+              {[
+                {
+                  id: 'midMarks',
+                  title: 'Mid Marks',
+                  sub: `${allocatedClasses.length} ${allocatedClasses.length === 1 ? 'class' : 'classes'} • /30`,
+                  Icon: BarChart3,
+                  tone: 'amber',
+                },
+                {
+                  id: 'assignments',
+                  title: 'Assignments',
+                  sub:
+                    liveAssignments.length > 0
+                      ? `${liveAssignments.length} posted • ${liveSubmissions.length} submitted`
+                      : 'Post & grade tasks',
+                  dot: liveSubmissions.length > 0 ? 'warn' : null,
+                  Icon: FileText,
+                  tone: 'red',
+                },
+                {
+                  id: 'circulars',
+                  title: 'Circulars',
+                  sub:
+                    liveCirculars.length > 0
+                      ? `${liveCirculars.length} live ${liveCirculars.length === 1 ? 'notice' : 'notices'}`
+                      : 'Publish announcements',
+                  dot: liveCirculars.length > 0 ? 'blue' : null,
+                  Icon: Megaphone,
+                  tone: 'blue',
+                },
+                {
+                  id: 'outings',
+                  title: 'Outings',
+                  sub: (() => {
+                    const pendingCount = liveOutings.filter((o) => o.status === 'Pending').length;
+                    return pendingCount > 0
+                      ? `${pendingCount} pending approval`
+                      : `${liveOutings.length} gate ${liveOutings.length === 1 ? 'pass' : 'passes'}`;
+                  })(),
+                  dot: liveOutings.some((o) => o.status === 'Pending') ? 'warn' : null,
+                  Icon: Footprints,
+                  tone: 'green',
+                },
+                {
+                  id: 'aiAwareness',
+                  title: 'AI Awareness',
+                  sub:
+                    liveAiEvents.length > 0
+                      ? `${liveAiEvents.length} scheduled • ${liveAiRegistrations.length} RSVPs`
+                      : 'Workshops & seminars',
+                  Icon: Sparkles,
+                  tone: 'purple',
+                },
+                {
+                  id: 'careers',
+                  title: 'Internships & Jobs',
+                  sub:
+                    liveOpportunities.length > 0
+                      ? `${liveOpportunities.length} drives • ${liveApplications.length} applied`
+                      : 'Campus placements',
+                  Icon: Briefcase,
+                  tone: 'cyan',
+                },
+                {
+                  id: 'feedback',
+                  title: 'Student Feedback',
+                  sub:
+                    liveFeedbacks.length > 0
+                      ? `${liveFeedbacks.length} ${liveFeedbacks.length === 1 ? 'review' : 'reviews'}`
+                      : 'Ratings & comments',
+                  dot: liveFeedbacks.length > 0 ? 'green' : null,
+                  Icon: Star,
+                  tone: 'amber',
+                },
+              ].map((btn) => {
+                const BtnIcon = btn.Icon;
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    className="tdc-campus-btn glass-card"
+                    onClick={() => {
+                      setCampusTool(btn.id);
+                      setActiveTab('campus');
+                    }}
+                  >
+                    <span className={`tdc-campus-icon tone-${btn.tone}`}>
+                      <BtnIcon size={18} />
+                    </span>
+                    <span className="tdc-campus-text">
+                      <span className="tdc-campus-title">{btn.title}</span>
+                      <span className="tdc-campus-sub">
+                        {btn.dot ? <span className={`tdc-campus-dot ${btn.dot}`} /> : null}
+                        <span>{btn.sub}</span>
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Quick Allocated Classes Summary */}
             <div className="tdc-section-header" style={{ marginTop: 18 }}>
               <h2 className="tdc-section-title">
@@ -905,7 +1150,7 @@ const TeacherDashboard = () => {
                           </span>
                         </div>
                       </div>
-                      {renderSlotAction(slot, 'Start Attendance')}
+                      {renderSlotAction(slot, 'Start Attendance', selectedDay === realDayName)}
                     </div>
                   ))
                 )}
@@ -1105,7 +1350,7 @@ const TeacherDashboard = () => {
                   <label className="tdc-label">Department</label>
                   <input
                     name="department"
-                    value={form.department}
+                    value={effectiveFormDepartment}
                     onChange={handleChange}
                     className="input-field"
                     placeholder="e.g. CSE"
@@ -1113,8 +1358,8 @@ const TeacherDashboard = () => {
                 </div>
                 <div className="tdc-form-group">
                   <label className="tdc-label">Year</label>
-                  <select name="year" value={form.year} onChange={handleChange} className="input-field">
-                    {YEAR_OPTIONS.map((y) => (
+                  <select name="year" value={effectiveFormYear} onChange={handleChange} className="input-field">
+                    {effectiveFormYears.map((y) => (
                       <option key={y}>{y}</option>
                     ))}
                   </select>
@@ -1123,30 +1368,40 @@ const TeacherDashboard = () => {
                   <label className="tdc-label">Section</label>
                   <select
                     name="section"
-                    value={form.section}
+                    value={effectiveFormSection}
                     onChange={handleChange}
                     className="input-field"
+                    disabled={effectiveFormSections.length === 0}
                   >
-                    {assignedSections.map((s) => (
-                      <option key={s} value={s}>
-                        {s.includes('-') ? s : `Section ${s}`}
-                      </option>
-                    ))}
+                    {effectiveFormSections.length === 0 ? (
+                      <option value="">No scheduled sections</option>
+                    ) : (
+                      effectiveFormSections.map((s) => (
+                        <option key={s} value={s}>
+                          {s.includes('-') ? s : `Section ${s}`}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
                 <div className="tdc-form-group">
                   <label className="tdc-label">Subject</label>
                   <select
                     name="subject"
-                    value={form.subject}
+                    value={effectiveFormSubject}
                     onChange={handleChange}
                     className="input-field"
+                    disabled={effectiveFormSubjects.length === 0}
                   >
-                    {assignedSubjects.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
+                    {effectiveFormSubjects.length === 0 ? (
+                      <option value="">No scheduled subjects</option>
+                    ) : (
+                      effectiveFormSubjects.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
                 <div className="tdc-form-group">
@@ -1176,24 +1431,25 @@ const TeacherDashboard = () => {
 
               <div className="tdc-form-preview">
                 <span className="tdc-preview-chip">
-                  <BookOpen size={13} /> {form.subject || '—'}
+                  <BookOpen size={13} /> {effectiveFormSubject || '—'}
                 </span>
                 <span className="tdc-preview-chip">
-                  <Building2 size={13} /> Sec {form.section} • {form.year}
+                  <Building2 size={13} /> Sec {effectiveFormSection || '—'} • {effectiveFormYear}
                 </span>
                 <span className="tdc-preview-chip">
-                  <Users size={13} /> {form.department}
+                  <Users size={13} /> {effectiveFormDepartment}
                 </span>
                 <span className="tdc-preview-chip">
                   <Calendar size={13} /> {form.date}
                 </span>
               </div>
 
-              {manualMatchSession && !manualMatchAccess.allowed && (
+              {!manualMatchAccess.allowed && (
                 <div className="tdc-lock-banner">
                   <Lock size={15} />
                   <span>
-                    Attendance for this slot was submitted over 10 hours ago. Faculty edits are locked; only an Admin can edit it.
+                    {manualMatchAccess.message ||
+                      `Faculty attendance opens at class start time and closes at ${FACULTY_CUTOFF_LABEL}. Only an Admin can modify closed records.`}
                   </span>
                 </div>
               )}
@@ -1203,7 +1459,7 @@ const TeacherDashboard = () => {
                   <Clock size={15} />
                   <span>
                     Existing session found — edits allowed for{' '}
-                    <strong>{formatRemainingEditTime(manualMatchAccess.remainingMs)}</strong>.
+                    <strong>{formatRemainingEditTime(manualMatchAccess.remainingMs)}</strong> (until {FACULTY_CUTOFF_LABEL}).
                   </span>
                 </div>
               )}
@@ -1213,22 +1469,24 @@ const TeacherDashboard = () => {
                 id="start-attendance-btn"
                 className="btn-primary tdc-start-btn"
                 onClick={handleStart}
-                disabled={Boolean(manualMatchSession && !manualMatchAccess.allowed)}
+                disabled={!manualMatchAccess.allowed}
               >
-                {manualMatchSession ? (
-                  manualMatchAccess.allowed ? (
-                    <>
-                      <Pencil size={15} />
-                      <span>
-                        Edit Attendance — {form.subject || 'Select Subject'} (Sec {form.section})
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Lock size={15} />
-                      <span>Locked After 10 Hours — Contact Admin</span>
-                    </>
-                  )
+                {!manualMatchAccess.allowed ? (
+                  <>
+                    <Lock size={15} />
+                    <span>
+                      {manualMatchAccess.reason === 'before_class_time'
+                        ? `Opens at ${manualMatchAccess.opensLabel}`
+                        : `Closed at ${FACULTY_CUTOFF_LABEL} — Contact Admin`}
+                    </span>
+                  </>
+                ) : manualMatchSession ? (
+                  <>
+                    <Pencil size={15} />
+                    <span>
+                      Edit Attendance — {form.subject || 'Select Subject'} (Sec {form.section})
+                    </span>
+                  </>
                 ) : (
                   <>
                     <Play size={15} />
@@ -1239,6 +1497,28 @@ const TeacherDashboard = () => {
                 )}
               </button>
             </div>
+          </div>
+        )}
+
+        {/* CAMPUS TOOLS TAB */}
+        {activeTab === 'campus' && (
+          <div className="tdc-tab-content">
+            <WebCampusTools
+              activeTool={campusTool}
+              onSelectTool={setCampusTool}
+              collegeCode={collegeCode}
+              teacher={user}
+              classCards={classAnalyticsCards}
+              assignments={liveAssignments}
+              submissions={liveSubmissions}
+              circulars={liveCirculars}
+              outings={liveOutings}
+              opportunities={liveOpportunities}
+              applications={liveApplications}
+              aiEvents={liveAiEvents}
+              aiRegistrations={liveAiRegistrations}
+              feedbacks={liveFeedbacks}
+            />
           </div>
         )}
 

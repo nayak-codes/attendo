@@ -21,6 +21,8 @@ import {
   Eye,
   LayoutDashboard,
   Upload,
+  Megaphone,
+  Briefcase,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -41,7 +43,14 @@ import AttendanceOverview from './admin/AttendanceOverview';
 import FacultySectionAllocator from '../components/FacultySectionAllocator';
 import FacultyProfileModal from '../components/FacultyProfileModal';
 import StudentBulkImportModal from '../components/StudentBulkImportModal';
+import WebCampusTools from '../components/WebCampusTools';
+import {
+  subscribeCirculars,
+  subscribeOpportunities,
+  subscribeOpportunityApplications,
+} from '../utils/campusService';
 import { buildTeacherAllocationPayload } from '../utils/sectionAllocations';
+import { FACULTY_CUTOFF_LABEL } from '../utils/attendancePolicy';
 import './CollegeAdminDashboard.css';
 
 const DEFAULT_SUBJECTS = [
@@ -67,7 +76,11 @@ const TABS = [
   { id: 'teachers', label: 'Faculty', Icon: BookOpen },
   { id: 'students', label: 'Students', Icon: GraduationCap },
   { id: 'attendance', label: 'Attendance', Icon: BarChart3 },
+  { id: 'circulars', label: 'Circulars', Icon: Megaphone },
+  { id: 'careers', label: 'Internships & Drives', Icon: Briefcase },
 ];
+
+const EMPTY_LIST = [];
 
 const CollegeAdminDashboard = () => {
   const { user } = useAuth();
@@ -76,6 +89,9 @@ const CollegeAdminDashboard = () => {
   const [students, setStudents] = useState([]);
   const [coordinators, setCoordinators] = useState([]);
   const [sections, setSections] = useState([]);
+  const [circulars, setCirculars] = useState([]);
+  const [opportunities, setOpportunities] = useState([]);
+  const [applications, setApplications] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [sectionFilter, setSectionFilter] = useState('ALL');
   const [deptFilterForTabs, setDeptFilterForTabs] = useState('ALL');
@@ -145,8 +161,24 @@ const CollegeAdminDashboard = () => {
       setSections(list);
     }, err => console.warn('Sections listener:', err.message));
 
-    return () => { unsubTeachers(); unsubStudents(); unsubCoords(); unsubSections(); };
+    const unsubCirc = subscribeCirculars(adminCollegeCode, setCirculars);
+    const unsubOpp = subscribeOpportunities(adminCollegeCode, setOpportunities);
+    const unsubApp = subscribeOpportunityApplications(adminCollegeCode, setApplications);
+
+    return () => {
+      unsubTeachers();
+      unsubStudents();
+      unsubCoords();
+      unsubSections();
+      unsubCirc?.();
+      unsubOpp?.();
+      unsubApp?.();
+    };
   }, [adminCollegeCode]);
+
+  const liveCirculars = adminCollegeCode ? circulars : EMPTY_LIST;
+  const liveOpportunities = adminCollegeCode ? opportunities : EMPTY_LIST;
+  const liveApplications = adminCollegeCode ? applications : EMPTY_LIST;
 
   // Add Coordinator submit
   const handleAddCoordinatorSubmit = async (e) => {
@@ -374,6 +406,8 @@ const CollegeAdminDashboard = () => {
     coordinators: coordinators.length,
     teachers: teachers.length,
     students: students.length,
+    circulars: liveCirculars.length,
+    careers: liveOpportunities.length,
   };
 
   const activeTabMeta = {
@@ -403,7 +437,15 @@ const CollegeAdminDashboard = () => {
     },
     attendance: {
       title: 'Attendance Audit & Override',
-      subtitle: 'Monitor institution attendance and edit locked records (>10h faculty lock).',
+      subtitle: `Monitor institution attendance and edit locked records (after ${FACULTY_CUTOFF_LABEL} faculty lock).`,
+    },
+    circulars: {
+      title: 'Campus Circulars & Notices',
+      subtitle: 'Publish official college-wide notices synced live to Student Home & Mobile Campus Services.',
+    },
+    careers: {
+      title: 'Internships & Placement Drives',
+      subtitle: 'Post campus internships and placement drives with eligibility filters and view student applicants.',
     },
   }[activeTab] || { title: 'Principal Console', subtitle: '' };
 
@@ -478,7 +520,7 @@ const CollegeAdminDashboard = () => {
           </header>
 
           {/* Compact KPI Summary Strip (shown on directory tabs) */}
-          {activeTab !== 'overview' && (
+          {!['overview', 'circulars', 'careers'].includes(activeTab) && (
             <div className="admin-metrics-grid">
             <button type="button" className="admin-metric-card" onClick={() => setActiveTab('sections')}>
               <div className="admin-metric-top">
@@ -916,6 +958,21 @@ const CollegeAdminDashboard = () => {
               sections={sections}
               initialDeptFilter={deptFilterForTabs}
               canEdit={true}
+            />
+          )}
+
+          {/* TAB: CIRCULARS & INTERNSHIPS / DRIVES */}
+          {(activeTab === 'circulars' || activeTab === 'careers') && (
+            <WebCampusTools
+              activeTool={activeTab === 'careers' ? 'careers' : 'circulars'}
+              hideNavStrip={true}
+              actorRole="admin"
+              actorFallbackName={user?.name || 'College Head'}
+              collegeCode={adminCollegeCode}
+              teacher={user}
+              circulars={liveCirculars}
+              opportunities={liveOpportunities}
+              applications={liveApplications}
             />
           )}
         </main>

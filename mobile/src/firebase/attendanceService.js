@@ -6,12 +6,14 @@
  */
 import {
   db,
-  collection, doc, getDoc, getDocs, updateDoc, writeBatch,
+  collection, doc, addDoc, getDoc, getDocs, updateDoc, writeBatch,
   onSnapshot, query, where,
   serverTimestamp,
 } from './firebaseConfig';
 import {
+  FACULTY_CUTOFF_LABEL,
   canEditAttendanceSession,
+  canMarkAttendanceSlot,
   getSessionSubmittedAtMs,
 } from '../utils/attendancePolicy';
 
@@ -61,19 +63,21 @@ export async function submitSession(sessionInfo, attendanceList) {
     }
   }
 
-  // Enforce 10-hour faculty edit lock when updating an existing session
-  if (isUpdatingExisting && existingData) {
-    const access = canEditAttendanceSession({
-      session: existingData,
-      role: actorRole,
-    });
-    if (!access.allowed) {
-      const err = new Error(
-        'The 10-hour edit window has expired. Only an Admin can edit this attendance record.'
-      );
-      err.code = 'EDIT_WINDOW_EXPIRED';
-      throw err;
-    }
+  // Enforce class start time & 6:30 PM same-day cutoff for faculty
+  const access = isUpdatingExisting && existingData
+    ? canEditAttendanceSession({ session: existingData, role: actorRole })
+    : canMarkAttendanceSlot({
+        date: sessionInfo.date,
+        slotTime: sessionInfo.session || sessionInfo.time,
+        role: actorRole,
+      });
+  if (!access.allowed) {
+    const err = new Error(
+      access.message ||
+        `Faculty attendance marking & editing closes at ${FACULTY_CUTOFF_LABEL}. Only an Admin can modify this record.`
+    );
+    err.code = 'EDIT_WINDOW_EXPIRED';
+    throw err;
   }
 
   let sessionRef;
@@ -196,14 +200,40 @@ export async function submitSession(sessionInfo, attendanceList) {
       name: student.name,
       sessionId: sessionId,
       subject: sessionInfo.subject,
+      section: sessionInfo.section,
       session: sessionInfo.session,
       collegeCode: resolvedCollegeCode,
       date: sessionInfo.date,
+      type: 'absent',
+      recipientRole: 'student',
+      title: `Absent • ${sessionInfo.subject}`,
       message: `You are absent in ${sessionInfo.subject} class (${sessionInfo.session}) on ${sessionInfo.date}.`,
       read: false,
+      createdAtMs: nowMs,
       createdAt: serverTimestamp(),
     });
   });
+
+  // Notify assigned teacher if an Admin edits an existing attendance session
+  if (isUpdatingExisting && actorRole === 'admin' && resolvedTeacherId && resolvedTeacherId !== 'unknown') {
+    const teacherNotifRef = doc(collection(db, 'notifications'));
+    batch.set(teacherNotifRef, {
+      teacherId: resolvedTeacherId,
+      recipientId: resolvedTeacherId,
+      recipientRole: 'teacher',
+      sessionId: sessionId,
+      subject: sessionInfo.subject,
+      section: sessionInfo.section,
+      collegeCode: resolvedCollegeCode,
+      date: sessionInfo.date,
+      type: 'admin_edit',
+      title: 'Admin Updated Attendance',
+      message: `${sessionInfo.editedByName || 'College Admin'} updated attendance for ${sessionInfo.subject} (Sec ${sessionInfo.section}) on ${sessionInfo.date}.`,
+      read: false,
+      createdAtMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+  }
 
   await batch.commit();
   return sessionId;
@@ -270,6 +300,11 @@ export function subscribeStudentAttendance(rollNo, callback) {
   });
 }
 
+const getNotifSortMs = (n) =>
+  n.createdAtMs ||
+  (typeof n.createdAt?.toMillis === 'function' ? n.createdAt.toMillis() : 0) ||
+  (n.date ? Date.parse(n.date) || 0 : 0);
+
 /**
  * Real-time listener: notifications for a student (by rollNo).
  * No orderBy → no composite index required. Sorted client-side.
@@ -282,7 +317,7 @@ export function subscribeStudentNotifications(rollNo, callback) {
   return onSnapshot(q, snapshot => {
     const notifs = snapshot.docs
       .map(d => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      .sort((a, b) => getNotifSortMs(b) - getNotifSortMs(a));
     callback(notifs);
   }, err => {
     console.warn('subscribeStudentNotifications error:', err.message);
@@ -291,11 +326,101 @@ export function subscribeStudentNotifications(rollNo, callback) {
 }
 
 /**
+ * Real-time listener: notifications directed to a teacher (e.g., Admin overrides, faculty alerts).
+ */
+export function subscribeTeacherNotifications(teacherIds = [], callback) {
+  const idSet = new Set((teacherIds || []).filter(Boolean).map((v) => String(v).trim()));
+  if (idSet.size === 0) {
+    callback([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'notifications'),
+    where('recipientRole', '==', 'teacher')
+  );
+  return onSnapshot(q, snapshot => {
+    const notifs = snapshot.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(n => {
+        const targetId = String(n.teacherId || n.recipientId || '').trim();
+        return targetId && idSet.has(targetId);
+      })
+      .sort((a, b) => getNotifSortMs(b) - getNotifSortMs(a));
+    callback(notifs);
+  }, err => {
+    console.warn('subscribeTeacherNotifications error:', err.message);
+    callback([]);
+  });
+}
+
+/**
+ * Send a real-time alert notification from Faculty to a Student.
+ */
+export async function sendStudentAlertNotification({
+  student,
+  subject,
+  section,
+  pct,
+  teacherId,
+  teacherName,
+  collegeCode,
+  isTodayAbsent = false,
+  date,
+}) {
+  if (!student) return null;
+  const rollNo = student.rollNo || student.collegeId || '';
+  if (!rollNo && !student.id) return null;
+  const nowMs = Date.now();
+  const dStr = date || new Date().toISOString().split('T')[0];
+
+  const payload = {
+    studentId: student.id || rollNo,
+    rollNo,
+    name: student.name || 'Student',
+    subject: subject || '',
+    section: section || '',
+    collegeCode: collegeCode || '',
+    date: dStr,
+    type: isTodayAbsent ? 'absent_alert' : 'low_attendance_alert',
+    recipientRole: 'student',
+    title: isTodayAbsent
+      ? `Absent Today • ${subject || 'Class'}`
+      : `Low Attendance • ${subject || 'Class'}`,
+    message: isTodayAbsent
+      ? `${teacherName || 'Faculty'} flagged you absent today in ${subject || 'class'} (Sec ${section || ''}).`
+      : `${teacherName || 'Faculty'} reminded you: your ${subject || 'class'} attendance is ${pct}% (below 75%).`,
+    teacherId: teacherId || '',
+    teacherName: teacherName || 'Faculty',
+    read: false,
+    createdAtMs: nowMs,
+    createdAt: serverTimestamp(),
+  };
+
+  const ref = await addDoc(collection(db, 'notifications'), payload);
+  return ref.id;
+}
+
+/**
  * Mark a notification as read.
  */
 export async function markNotificationRead(notifId) {
   const ref = doc(db, 'notifications', notifId);
   await updateDoc(ref, { read: true });
+}
+
+/**
+ * Batch-mark multiple Firestore notifications as read.
+ */
+export async function markAllFirestoreNotificationsRead(notifIds = []) {
+  const ids = (notifIds || []).filter(Boolean);
+  if (ids.length === 0) return;
+  for (let i = 0; i < ids.length; i += 400) {
+    const batch = writeBatch(db);
+    ids.slice(i, i + 400).forEach((id) => {
+      batch.update(doc(db, 'notifications', id), { read: true });
+    });
+    await batch.commit();
+  }
 }
 
 /**

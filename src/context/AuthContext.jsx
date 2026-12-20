@@ -11,6 +11,18 @@ const TENANT_COLLECTIONS = [
   'attendance',
   'attendanceSessions',
   'notifications',
+  'campus_mid_marks',
+  'campus_results',
+  'campus_assignments',
+  'campus_assignment_submissions',
+  'campus_fees',
+  'campus_outings',
+  'campus_circulars',
+  'campus_opportunities',
+  'campus_opportunity_applications',
+  'campus_ai_events',
+  'campus_ai_registrations',
+  'campus_feedback',
 ];
 
 const normalizeCollegeRecord = (raw) => {
@@ -26,7 +38,7 @@ const normalizeCollegeRecord = (raw) => {
 const matchesUserInCollege = (data, upperId, targetCollege) => {
   const cId = (data.collegeId || '').toUpperCase().trim();
   const rNo = (data.rollNo || '').toUpperCase().trim();
-  const docCol = (data.collegeCode || '').toUpperCase().trim();
+  const docCol = (data.collegeCode || data.selectedCollegeCode || '').toUpperCase().trim();
   return Boolean(targetCollege) && docCol === targetCollege && (cId === upperId || rNo === upperId);
 };
 
@@ -289,8 +301,8 @@ export const AuthProvider = ({ children }) => {
 
         if (actualRole !== role) {
           setAuthLoading(false);
-          if (actualRole === 'student' || actualRole === 'teacher') {
-            return { success: false, error: 'Student and Faculty accounts sign in via the Knapsack Mobile App.' };
+          if (actualRole === 'student') {
+            return { success: false, error: 'Student accounts sign in via the Knapsack Mobile App.' };
           }
           return { success: false, error: 'Account exists under a different role.' };
         }

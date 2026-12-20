@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   ArrowLeft,
   ClipboardCheck,
@@ -11,14 +11,21 @@ import {
   BarChart3,
   Send,
   Lock,
+  LayoutGrid,
+  List,
 } from 'lucide-react';
 import StudentCard from '../components/StudentCard';
 import { useAuth } from '../context/AuthContext';
 import { useAttendance } from '../context/AttendanceContext';
 import { db, collection, query, where, onSnapshot } from '../firebase';
 import {
+  FACULTY_CUTOFF_LABEL,
+  buildLast3DaysAttendance,
   canEditAttendanceSession,
+  canMarkAttendanceSlot,
   formatRemainingEditTime,
+  getLocalDateString,
+  studentMatchesSessionRoster,
 } from '../utils/attendancePolicy';
 import './AttendancePage.css';
 
@@ -32,8 +39,12 @@ const AttendancePage = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const sessionInfo = location.state?.sessionInfo || {};
+  const sessionInfo = useMemo(
+    () => location.state?.sessionInfo || {},
+    [location.state]
+  );
   const [liveStudents, setLiveStudents] = useState([]);
+  const [collegeSessions, setCollegeSessions] = useState([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const actorRole = String(user?.role || 'teacher').toLowerCase();
@@ -49,6 +60,22 @@ const AttendancePage = () => {
     const timer = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!collegeCode) return;
+    const targetCode = collegeCode.toUpperCase().trim();
+    const unsubSess = onSnapshot(
+      query(collection(db, 'sessions')),
+      (snap) => {
+        const docs = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((s) => Boolean(s.collegeCode) && s.collegeCode.toUpperCase().trim() === targetCode);
+        setCollegeSessions(docs);
+      },
+      () => {}
+    );
+    return () => unsubSess();
+  }, [collegeCode]);
 
   useEffect(() => {
     const q = query(collection(db, 'users'), where('role', '==', 'student'));
@@ -67,27 +94,52 @@ const AttendancePage = () => {
             ) {
               return false;
             }
-            return normalizeSecCode(s.section || 'A') === targetSection;
-          });
+            return studentMatchesSessionRoster(s, sessionInfo);
+          })
+          .sort((a, b) =>
+            String(a.rollNo || a.collegeId || a.name || '').localeCompare(
+              String(b.rollNo || b.collegeId || b.name || ''),
+              undefined,
+              { numeric: true, sensitivity: 'base' }
+            )
+          );
         setLiveStudents(docs);
       },
       () => {}
     );
     return () => unsub();
-  }, [collegeCode, targetSection]);
+  }, [collegeCode, targetSection, sessionInfo.department, sessionInfo.year]);
 
   const sectionStudents = liveStudents;
 
+  const last3Days = useMemo(
+    () =>
+      buildLast3DaysAttendance({
+        sessions: collegeSessions,
+        students: sectionStudents,
+        sessionInfo,
+        targetDate: sessionInfo.date || getLocalDateString(nowMs),
+      }),
+    [collegeSessions, sectionStudents, sessionInfo, nowMs]
+  );
+
   const editAccess = useMemo(() => {
-    if (!sessionInfo.isEdit) return { allowed: true, reason: 'new', remainingMs: 0 };
-    return canEditAttendanceSession({
-      session: sessionInfo,
+    if (sessionInfo.isEdit) {
+      return canEditAttendanceSession({
+        session: sessionInfo,
+        role: actorRole,
+        nowMs,
+      });
+    }
+    return canMarkAttendanceSlot({
+      date: sessionInfo.date,
+      slotTime: sessionInfo.session || sessionInfo.time,
       role: actorRole,
       nowMs,
     });
   }, [sessionInfo, actorRole, nowMs]);
 
-  const isLocked = Boolean(sessionInfo.isEdit && !editAccess.allowed);
+  const isLocked = !editAccess.allowed;
 
   const [attendance, setAttendance] = useState(() => {
     const existing = sessionInfo.existingAttendance || {};
@@ -134,6 +186,8 @@ const AttendancePage = () => {
   }, [sectionStudents, sessionInfo.existingAttendance, sessionInfo.attendanceList]);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'present' | 'absent'
+  const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'list'
   const [showPreview, setShowPreview] = useState(false);
 
   const toggleStudent = (studentId) => {
@@ -168,15 +222,29 @@ const AttendancePage = () => {
   const presentPct = total > 0 ? Math.round((presentCount / total) * 100) : 0;
 
   const filteredStudents = useMemo(() => {
-    if (!searchQuery) return sectionStudents;
-    const q = searchQuery.toLowerCase();
-    return sectionStudents.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.rollNo.toLowerCase().includes(q) ||
-        s.id.toLowerCase().includes(q)
-    );
-  }, [sectionStudents, searchQuery]);
+    const q = searchQuery.trim().toLowerCase();
+    return sectionStudents.filter((s) => {
+      const matchesStatus =
+        statusFilter === 'all' || attendance[s.id] === statusFilter;
+      if (!matchesStatus) return false;
+      if (!q) return true;
+      return (
+        String(s.name || '').toLowerCase().includes(q) ||
+        String(s.rollNo || '').toLowerCase().includes(q) ||
+        String(s.collegeId || '').toLowerCase().includes(q) ||
+        String(s.id || '').toLowerCase().includes(q)
+      );
+    });
+  }, [sectionStudents, searchQuery, statusFilter, attendance]);
+
+  const absentRollPreview = useMemo(
+    () =>
+      sectionStudents
+        .filter((s) => attendance[s.id] === 'absent')
+        .map((s) => s.rollNo || s.collegeId || s.name)
+        .slice(0, 4),
+    [sectionStudents, attendance]
+  );
 
   if (showPreview) {
     return (
@@ -260,16 +328,35 @@ const AttendancePage = () => {
               id="student-search"
               type="text"
               className="input-field search-input"
-              placeholder="Search by name or roll number..."
+              placeholder="Search by student name or roll number..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
+
+          <div className="att-filter-pills" role="group" aria-label="Filter students by status">
+            {[
+              { id: 'all', label: `All (${total})` },
+              { id: 'present', label: `Present (${presentCount})` },
+              { id: 'absent', label: `Absent (${absentCount})` },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`att-filter-pill ${statusFilter === f.id ? 'active' : ''}`}
+                onClick={() => setStatusFilter(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
           <div className="bulk-actions">
             <button
               type="button"
               className="bulk-btn present-bulk"
               onClick={markAllPresent}
+              disabled={isLocked}
               id="mark-all-present"
             >
               <CheckCircle2 size={14} />
@@ -279,51 +366,104 @@ const AttendancePage = () => {
               type="button"
               className="bulk-btn absent-bulk"
               onClick={markAllAbsent}
+              disabled={isLocked}
               id="mark-all-absent"
             >
               <XCircle size={14} />
               <span>All Absent</span>
             </button>
+
+            <div className="att-view-switch" role="group" aria-label="Card layout">
+              <button
+                type="button"
+                className={`att-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                onClick={() => setViewMode('grid')}
+                title="Grid view"
+                aria-label="Grid view"
+              >
+                <LayoutGrid size={15} />
+              </button>
+              <button
+                type="button"
+                className={`att-view-btn ${viewMode === 'list' ? 'active' : ''}`}
+                onClick={() => setViewMode('list')}
+                title="Compact list view"
+                aria-label="Compact list view"
+              >
+                <List size={15} />
+              </button>
+            </div>
           </div>
         </div>
 
         <div className="att-instruction">
-          {isLocked ? (
-            <>
-              <Lock size={14} style={{ color: 'var(--absent-color)' }} />
-              <span>
-                <strong>10-hour faculty edit window expired.</strong> Only an Admin can edit this attendance record.
+          <div className="att-instruction-left">
+            {isLocked ? (
+              <>
+                <Lock size={14} style={{ color: 'var(--absent-color)' }} />
+                <span>
+                  <strong>
+                    {editAccess.reason === 'before_class_time'
+                      ? `Opens at ${editAccess.opensLabel}.`
+                      : `Same-day faculty window closed at ${FACULTY_CUTOFF_LABEL}.`}
+                  </strong>{' '}
+                  Only an Admin can edit this attendance record.
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="pulse-dot green-pulse" />
+                <span>
+                  Students default to <strong>Present</strong> — click any card to toggle{' '}
+                  <strong>Absent</strong>.
+                </span>
+              </>
+            )}
+          </div>
+          {last3Days.dates?.length > 0 && (
+            <div className="att-legend-right">
+              <span>Last {last3Days.dates.length} classes:</span>
+              <span className="att-leg-item">
+                <i className="att-leg-dot present" /> Present
               </span>
-            </>
-          ) : (
-            <>
-              <span className="pulse-dot green-pulse" />
-              All students marked <strong>Present</strong> by default. Click a card to toggle <strong>Absent</strong>.
-            </>
+              <span className="att-leg-item">
+                <i className="att-leg-dot absent">X</i> Absent
+              </span>
+            </div>
           )}
         </div>
 
-        <motion.div className="student-grid" layout>
-          <AnimatePresence>
-            {filteredStudents.map((student, i) => (
+        <div className={`student-grid ${viewMode === 'list' ? 'is-list' : ''}`}>
+          {filteredStudents.map((student) => {
+            const hist =
+              last3Days.byStudentKey[student.id] ||
+              last3Days.byStudentKey[String(student.rollNo || student.collegeId || '').toUpperCase().trim()] ||
+              [];
+            return (
               <StudentCard
                 key={student.id}
                 student={student}
                 status={attendance[student.id]}
                 onToggle={toggleStudent}
-                index={i}
+                recentHistory={hist}
+                compact={viewMode === 'list'}
               />
-            ))}
-          </AnimatePresence>
-        </motion.div>
+            );
+          })}
+        </div>
 
         {filteredStudents.length === 0 && (
-          <div className="no-results">
-            <p>No students found matching "{searchQuery}"</p>
+          <div className="no-results glass-card">
+            <p>
+              No students found
+              {searchQuery ? ` matching "${searchQuery}"` : ` with status "${statusFilter}"`}.
+            </p>
           </div>
         )}
+      </div>
 
-        <div className="preview-sticky">
+      <div className="preview-sticky">
+        <div className="container preview-sticky-inner">
           <div className="preview-summary">
             <span className="summary-chip present-chip">
               <CheckCircle2 size={14} /> {presentCount} Present
@@ -331,6 +471,14 @@ const AttendancePage = () => {
             <span className="summary-chip absent-chip">
               <XCircle size={14} /> {absentCount} Absent
             </span>
+            {absentRollPreview.length > 0 && (
+              <span className="preview-absent-rolls">
+                Absent: {absentRollPreview.join(', ')}
+                {absentCount > absentRollPreview.length
+                  ? ` +${absentCount - absentRollPreview.length} more`
+                  : ''}
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -342,7 +490,9 @@ const AttendancePage = () => {
             {isLocked ? <Lock size={16} /> : <Eye size={16} />}
             <span>
               {isLocked
-                ? 'Locked (10h+)'
+                ? editAccess.reason === 'before_class_time'
+                  ? `Opens ${editAccess.opensLabel}`
+                  : `Locked (${FACULTY_CUTOFF_LABEL})`
                 : sessionInfo.isEdit
                 ? 'Preview & Update'
                 : 'Preview & Submit'}
@@ -377,14 +527,19 @@ const AttendancePreview = ({
 
   const handleSubmit = async () => {
     setSubmitError('');
-    if (sessionInfo.isEdit) {
-      const access = canEditAttendanceSession({ session: sessionInfo, role: actorRole });
-      if (!access.allowed || isLocked) {
-        setSubmitError(
-          'The 10-hour faculty edit window has expired. Only an Admin can modify this session.'
-        );
-        return;
-      }
+    const access = sessionInfo.isEdit
+      ? canEditAttendanceSession({ session: sessionInfo, role: actorRole })
+      : canMarkAttendanceSlot({
+          date: sessionInfo.date,
+          slotTime: sessionInfo.session || sessionInfo.time,
+          role: actorRole,
+        });
+    if (!access.allowed || isLocked) {
+      setSubmitError(
+        access.message ||
+          `Faculty attendance marking & editing closes at ${FACULTY_CUTOFF_LABEL}. Only an Admin can modify this session.`
+      );
+      return;
     }
 
     setSubmitting(true);

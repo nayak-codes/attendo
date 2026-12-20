@@ -18,6 +18,8 @@ import {
   List,
   LayoutDashboard,
   Upload,
+  Megaphone,
+  Briefcase,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -38,6 +40,12 @@ import AttendanceOverview from './admin/AttendanceOverview';
 import FacultySectionAllocator from '../components/FacultySectionAllocator';
 import FacultyProfileModal from '../components/FacultyProfileModal';
 import StudentBulkImportModal from '../components/StudentBulkImportModal';
+import WebCampusTools from '../components/WebCampusTools';
+import {
+  subscribeCirculars,
+  subscribeOpportunities,
+  subscribeOpportunityApplications,
+} from '../utils/campusService';
 import { buildTeacherAllocationPayload } from '../utils/sectionAllocations';
 import './CollegeAdminDashboard.css';
 import './CoordinatorDashboard.css';
@@ -64,7 +72,11 @@ const TABS = [
   { id: 'teachers', label: 'Faculty', Icon: BookOpen },
   { id: 'students', label: 'Students', Icon: GraduationCap },
   { id: 'attendance', label: 'Attendance', Icon: BarChart3 },
+  { id: 'circulars', label: 'Circulars', Icon: Megaphone },
+  { id: 'careers', label: 'Internships & Drives', Icon: Briefcase },
 ];
+
+const EMPTY_LIST = [];
 
 const CoordinatorDashboard = () => {
   const { user } = useAuth();
@@ -72,6 +84,9 @@ const CoordinatorDashboard = () => {
   const [teachers, setTeachers] = useState([]);
   const [students, setStudents] = useState([]);
   const [sections, setSections] = useState([]);
+  const [circulars, setCirculars] = useState([]);
+  const [opportunities, setOpportunities] = useState([]);
+  const [applications, setApplications] = useState([]);
   const [selectedSectionForTT, setSelectedSectionForTT] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [sectionFilter, setSectionFilter] = useState('ALL');
@@ -138,12 +153,23 @@ const CoordinatorDashboard = () => {
       setSections(deptSections);
     }, err => console.warn('Sections listener:', err.message));
 
+    const unsubCirc = subscribeCirculars(adminCollegeCode, setCirculars);
+    const unsubOpp = subscribeOpportunities(adminCollegeCode, setOpportunities);
+    const unsubApp = subscribeOpportunityApplications(adminCollegeCode, setApplications);
+
     return () => {
       unsubTeachers();
       unsubStudents();
       unsubSections();
+      unsubCirc?.();
+      unsubOpp?.();
+      unsubApp?.();
     };
   }, [adminCollegeCode, dept]);
+
+  const liveCirculars = adminCollegeCode ? circulars : EMPTY_LIST;
+  const liveOpportunities = adminCollegeCode ? opportunities : EMPTY_LIST;
+  const liveApplications = adminCollegeCode ? applications : EMPTY_LIST;
 
   const triggerToast = (msg) => {
     setToastMsg(msg);
@@ -347,6 +373,8 @@ const CoordinatorDashboard = () => {
     timetable: sections.length,
     teachers: teachers.length,
     students: students.length,
+    circulars: liveCirculars.length,
+    careers: liveOpportunities.length,
   };
 
   const activeTabMeta = {
@@ -373,6 +401,14 @@ const CoordinatorDashboard = () => {
     attendance: {
       title: `${dept} Attendance Overview`,
       subtitle: `Track live ${dept} attendance sessions and export CSV reports.`,
+    },
+    circulars: {
+      title: `${dept} & Campus Circulars`,
+      subtitle: `Publish department or college notices synced live to Student Home & Mobile app.`,
+    },
+    careers: {
+      title: 'Internships & Placement Drives',
+      subtitle: `Share internships & job drives for ${dept} & campus students and track applicants.`,
     },
   }[activeTab] || { title: `${dept} HOD Console`, subtitle: '' };
 
@@ -456,7 +492,7 @@ const CoordinatorDashboard = () => {
           </header>
 
           {/* Compact 4-Card KPI Summary Strip (shown on operational tabs) */}
-          {activeTab !== 'overview' && (
+          {!['overview', 'circulars', 'careers'].includes(activeTab) && (
             <div className="admin-metrics-grid">
             <button type="button" className="admin-metric-card" onClick={() => setActiveTab('sections')}>
               <div className="admin-metric-top">
@@ -829,6 +865,21 @@ const CoordinatorDashboard = () => {
               sections={sections}
               canEdit={false}
               lockedDepartment={dept}
+            />
+          )}
+
+          {/* TAB: CIRCULARS & INTERNSHIPS / DRIVES */}
+          {(activeTab === 'circulars' || activeTab === 'careers') && (
+            <WebCampusTools
+              activeTool={activeTab === 'careers' ? 'careers' : 'circulars'}
+              hideNavStrip={true}
+              actorRole="coordinator"
+              actorFallbackName={user?.name || `${dept} HOD`}
+              collegeCode={adminCollegeCode}
+              teacher={user}
+              circulars={liveCirculars}
+              opportunities={liveOpportunities}
+              applications={liveApplications}
             />
           )}
         </main>

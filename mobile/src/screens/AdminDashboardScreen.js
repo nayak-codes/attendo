@@ -13,6 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import HeaderBar from '../components/HeaderBar';
+import AdminCampusTab from '../components/campus/AdminCampusTab';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -28,6 +29,7 @@ import {
   getAttendanceBySessionId,
 } from '../firebase/attendanceService';
 import {
+  FACULTY_CUTOFF_LABEL,
   canEditAttendanceSession,
   formatRemainingEditTime,
   getSessionSubmittedAtMs,
@@ -400,9 +402,10 @@ export default function AdminDashboardScreen({ onNavigate }) {
             onPress={() => setActiveTab('teachers')}
           >
             <Text
+              numberOfLines={1}
               style={[
                 styles.tabText,
-                { color: activeTab === 'teachers' ? '#FFFFFF' : colors.textSecondary },
+                { fontSize: 12, color: activeTab === 'teachers' ? '#FFFFFF' : colors.textSecondary },
               ]}
             >
               Faculty ({teachers.length})
@@ -417,9 +420,10 @@ export default function AdminDashboardScreen({ onNavigate }) {
             onPress={() => setActiveTab('students')}
           >
             <Text
+              numberOfLines={1}
               style={[
                 styles.tabText,
-                { color: activeTab === 'students' ? '#FFFFFF' : colors.textSecondary },
+                { fontSize: 12, color: activeTab === 'students' ? '#FFFFFF' : colors.textSecondary },
               ]}
             >
               Students ({students.length})
@@ -434,39 +438,67 @@ export default function AdminDashboardScreen({ onNavigate }) {
             onPress={() => setActiveTab('attendance')}
           >
             <Text
+              numberOfLines={1}
               style={[
                 styles.tabText,
-                { color: activeTab === 'attendance' ? '#FFFFFF' : colors.textSecondary },
+                { fontSize: 12, color: activeTab === 'attendance' ? '#FFFFFF' : colors.textSecondary },
               ]}
             >
-              Attendance ({collegeSessions.length})
+              Sessions ({collegeSessions.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.tabBtn,
+              activeTab === 'campus' && { backgroundColor: colors.accentBlue },
+            ]}
+            onPress={() => setActiveTab('campus')}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.tabText,
+                { fontSize: 12, color: activeTab === 'campus' ? '#FFFFFF' : colors.textSecondary },
+              ]}
+            >
+              Campus
             </Text>
           </TouchableOpacity>
         </View>
 
-        <View
-          style={[
-            styles.searchBox,
-            { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
-          ]}
-        >
-          <Ionicons name="search-outline" size={16} color={colors.textMuted} />
-          <TextInput
-            style={[styles.searchInput, { color: colors.textPrimary }]}
-            placeholder={
-              activeTab === 'teachers'
-                ? 'Search faculty...'
-                : activeTab === 'students'
-                ? 'Search students...'
-                : 'Search subject, faculty, date...'
-            }
-            placeholderTextColor={colors.textMuted}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-        </View>
+        {activeTab !== 'campus' && (
+          <View
+            style={[
+              styles.searchBox,
+              { backgroundColor: colors.bgCard, borderColor: colors.borderSubtle },
+            ]}
+          >
+            <Ionicons name="search-outline" size={16} color={colors.textMuted} />
+            <TextInput
+              style={[styles.searchInput, { color: colors.textPrimary }]}
+              placeholder={
+                activeTab === 'teachers'
+                  ? 'Search faculty...'
+                  : activeTab === 'students'
+                  ? 'Search students...'
+                  : 'Search subject, faculty, date...'
+              }
+              placeholderTextColor={colors.textMuted}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+          </View>
+        )}
 
-        {activeTab === 'attendance' ? (
+        {activeTab === 'campus' ? (
+          <AdminCampusTab
+            collegeCode={currentCollegeCode}
+            adminName={user?.name || 'College Admin'}
+            students={students}
+            onToast={showToast}
+          />
+        ) : activeTab === 'attendance' ? (
           <>
             <ScrollView
               horizontal
@@ -614,7 +646,7 @@ export default function AdminDashboardScreen({ onNavigate }) {
                           >
                             {teacherWindow.allowed
                               ? `Faculty: ${formatRemainingEditTime(teacherWindow.remainingMs)}`
-                              : 'Faculty Locked (10h+)'}
+                              : `Faculty Locked (${FACULTY_CUTOFF_LABEL})`}
                           </Text>
                         </View>
                         {sess.lastEditedByRole === 'admin' && (
