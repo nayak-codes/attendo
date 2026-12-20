@@ -190,104 +190,153 @@ const ROLE_TABS = [
   },
 ];
 
+const MODULE_CATEGORIES = [
+  { id: 'all', label: 'All Modules (14)' },
+  { id: 'academics', label: 'Academics (4)' },
+  { id: 'operations', label: 'Campus Operations (6)' },
+  { id: 'careers', label: 'Careers & Engagement (4)' },
+];
+
 const CAMPUS_MODULES = [
   {
     name: 'Attendance & Analytics',
-    studentView: 'Live %, calendar heatmap & 75% safe/needed calculator',
-    staffView: 'Slot-timed Web & Mobile roll call, 3-day dots & 6:30 PM lock',
+    category: 'academics',
+    platform: 'Web & Mobile',
+    summary: 'Real-time roll call with instant eligibility math across subjects and dates.',
+    studentView: 'Live %, calendar dot heatmap & exact classes needed for 75%.',
+    staffView: 'Slot-timed roll call, 3-day student streaks & automatic 6:30 PM lock.',
     Icon: CheckCircle2,
     tone: 'green',
   },
   {
     name: 'Smart Timetable',
-    studentView: 'Today-first schedule with Sunday/holiday state & live indicators',
-    staffView: 'HOD/Admin weekly Timetable Builder synced to teacher allocations',
+    category: 'academics',
+    platform: 'Web & Mobile',
+    summary: 'Central weekly schedules that adapt to college bell timings and holidays.',
+    studentView: 'Today-first timetable showing active classes and weekend holiday states.',
+    staffView: 'Weekly Timetable Builder synced directly to faculty allocations.',
     Icon: CalendarDays,
     tone: 'purple',
   },
   {
     name: 'Mid Marks',
-    studentView: 'Year & Semester dropdowns with Mid 1, Mid 2 & Average tabs',
-    staffView: 'Batch /30 entry per Year & Semester on Web & Mobile Faculty portals',
+    category: 'academics',
+    platform: 'Web & Mobile',
+    summary: 'Structured internal assessment records separated by Year and Semester.',
+    studentView: 'Year & Semester dropdowns with dedicated Mid 1, Mid 2 & Average views.',
+    staffView: 'Batch /30 mark entry per class and semester on Web & Mobile.',
     Icon: BarChart3,
     tone: 'amber',
   },
   {
     name: 'Results & CGPA Planner',
-    studentView: 'Verified semester SGPA/backlogs plus interactive What-If CGPA tool',
-    staffView: 'Admin semester result publishing with automatic CGPA calculation',
+    category: 'academics',
+    platform: 'Admin & Mobile',
+    summary: 'Verified semester grade cards paired with target-setting simulation tools.',
+    studentView: 'Semester SGPA, credit totals, backlogs & interactive What-If CGPA planner.',
+    staffView: 'Instant result publishing with automatic cumulative CGPA calculation.',
     Icon: Trophy,
     tone: 'purple',
   },
   {
     name: 'Assignments',
-    studentView: 'All / Pending / Submitted filters with link & note submission',
-    staffView: 'Post section assignments, inspect links, score & mark Reviewed',
+    category: 'operations',
+    platform: 'Web & Mobile',
+    summary: 'Digital coursework distribution, link submissions, and fast faculty grading.',
+    studentView: 'Filter All / Pending / Submitted tasks and attach notes or links.',
+    staffView: 'Publish section tasks with alerts, review links, score & mark Reviewed.',
     Icon: FileText,
     tone: 'red',
   },
   {
     name: 'Fee Payments',
-    studentView: 'Pending dues, payment method confirmation & KNP receipt download',
-    staffView: 'Create college-wide or student-specific fee invoices & track paid status',
+    category: 'operations',
+    platform: 'Admin & Mobile',
+    summary: 'Transparent tuition and exam fee invoicing with instant payment receipts.',
+    studentView: 'Review pending dues, confirm payment mode & generate KNP receipts.',
+    staffView: 'Issue college-wide or student-specific invoices and track collections.',
     Icon: CreditCard,
     tone: 'green',
   },
   {
     name: 'Gate Outings',
-    studentView: 'Submit pass reason/time slot & show Approved OUT-* gate code',
-    staffView: 'Approve or reject requests with instant notification to student',
+    category: 'operations',
+    platform: 'Web & Mobile',
+    summary: 'Paperless hostel and campus gate-pass workflows with verifiable codes.',
+    studentView: 'Submit pass reason & time slot and present Approved OUT-* pass codes.',
+    staffView: 'One-click approve or reject requests with automatic student notification.',
     Icon: Footprints,
     tone: 'cyan',
   },
   {
     name: 'Image Circulars',
-    studentView: 'Category filters (Exam, Urgent, Academic, Event) & zoomable notice image',
-    staffView: 'Upload notice photos/scans directly from Web without retyping text',
+    category: 'operations',
+    platform: 'Web & Mobile',
+    summary: 'Broadcast signed notices and flyers without retyping lengthy announcements.',
+    studentView: 'Filter Exam, Urgent, Academic, or Event notices & zoom full images.',
+    staffView: 'Drag-and-drop notice photos or scans with automatic compression.',
     Icon: Megaphone,
     tone: 'blue',
   },
   {
+    name: 'Admissions & Profile',
+    category: 'operations',
+    platform: 'Admin & Mobile',
+    summary: 'Verified institutional identity records with built-in correction requests.',
+    studentView: 'Verified branch, roll number & enrollment card with update request flow.',
+    staffView: 'Institution-scoped student profiles and admin correction notifications.',
+    Icon: UserCheck,
+    tone: 'green',
+  },
+  {
+    name: 'Multi-Profile Switching',
+    category: 'operations',
+    platform: 'Mobile App',
+    summary: 'Built for families managing multiple students at the same institution.',
+    studentView: 'Link sibling roll numbers and switch views directly from the header.',
+    staffView: 'Keeps individual attendance, circulars, and dues cleanly isolated.',
+    Icon: Users,
+    tone: 'cyan',
+  },
+  {
     name: 'Internships',
-    studentView: 'Automatic attendance % & CGPA eligibility check + 1-tap apply',
-    staffView: 'Publish internship drives & view live eligible applicant roster',
+    category: 'careers',
+    platform: 'Web & Mobile',
+    summary: 'Curated campus internship opportunities paired with automated eligibility checks.',
+    studentView: 'Compare your Attendance % and CGPA against criteria with 1-tap apply.',
+    staffView: 'Publish internship drives and view qualified applicant rosters live.',
     Icon: Briefcase,
     tone: 'blue',
   },
   {
     name: 'Placement Jobs',
-    studentView: 'Track full-time campus placement drives, criteria & application status',
-    staffView: 'Post package/cutoff criteria from Principal, HOD, or Faculty consoles',
+    category: 'careers',
+    platform: 'Web & Mobile',
+    summary: 'Organized campus hiring pipeline from eligibility screening to applications.',
+    studentView: 'Browse package details, cutoff rules & track submitted applications.',
+    staffView: 'Post placement drives from Principal, HOD, or Faculty portals.',
     Icon: ShieldCheck,
     tone: 'purple',
   },
   {
     name: 'AI Awareness',
-    studentView: '1-tap workshop seat RSVP + expandable prompting & academic guides',
-    staffView: 'Schedule campus seminars/bootcamps & track live student RSVPs',
+    category: 'careers',
+    platform: 'Web & Mobile',
+    summary: 'Campus technical seminars, prompt guides, and workshop seat reservations.',
+    studentView: 'Browse study frameworks and RSVP to live campus AI sessions in 1 tap.',
+    staffView: 'Schedule workshops or bootcamps and track live student RSVP counts.',
     Icon: Sparkles,
     tone: 'purple',
   },
   {
-    name: 'Admissions & Profile',
-    studentView: 'Verified institution enrollment card + 1-tap Admin update request',
-    staffView: 'Institution-scoped student records, branch/year updates & parent switching',
-    Icon: UserCheck,
-    tone: 'green',
-  },
-  {
     name: 'Campus Feedback',
-    studentView: 'Category/subject star ratings & optional anonymous submission log',
-    staffView: 'Live average rating summary & student comments dashboard',
+    category: 'careers',
+    platform: 'Web & Mobile',
+    summary: 'Constructive academic and facility feedback channels with privacy options.',
+    studentView: 'Submit subject or campus star ratings anonymously or by name.',
+    staffView: 'Review overall satisfaction averages and categorized student comments.',
     Icon: Star,
     tone: 'amber',
-  },
-  {
-    name: 'Multi-Profile Switching',
-    studentView: 'Link multiple student roll numbers cleanly inside one parent/student app',
-    staffView: 'Instant profile switch without signing out or losing notifications',
-    Icon: Users,
-    tone: 'cyan',
   },
 ];
 
@@ -328,6 +377,7 @@ const KnapsackWebPage = () => {
   const [hasLocalApk, setHasLocalApk] = useState(false);
   const [copiedApk, setCopiedApk] = useState(false);
   const [activeRoleTab, setActiveRoleTab] = useState('principal');
+  const [activeModuleCategory, setActiveModuleCategory] = useState('all');
 
   useEffect(() => {
     const unsub = onSnapshot(
@@ -599,33 +649,63 @@ const KnapsackWebPage = () => {
           </div>
         </section>
 
-        {/* Detailed Campus Modules Matrix */}
+        {/* Detailed Campus Modules Catalog */}
         <section id="modules" className="kw-section">
-          <div className="kw-section-head">
-            <span className="kw-kicker">Complete Module Catalog</span>
-            <h2>14 Live Campus Modules — Web &amp; Mobile Synchronized</h2>
-            <p>
-              Every service updates instantly in Firestore across student screens and staff administration consoles.
-            </p>
+          <div className="kw-modules-top">
+            <div className="kw-section-head">
+              <span className="kw-kicker">Complete Module Catalog</span>
+              <h2>Unified Web &amp; Mobile Campus Suite</h2>
+              <p>
+                Every module synchronizes in real time between Web administrative consoles and the Student Mobile app.
+              </p>
+            </div>
+
+            <div className="kw-mod-filters" role="tablist" aria-label="Module categories">
+              {MODULE_CATEGORIES.map((cat) => {
+                const active = activeModuleCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className={`kw-mod-filter ${active ? 'active' : ''}`}
+                    onClick={() => setActiveModuleCategory(cat.id)}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="kw-catalog-grid">
-            {CAMPUS_MODULES.map(({ name, studentView, staffView, Icon, tone }) => (
+            {CAMPUS_MODULES.filter(
+              (m) => activeModuleCategory === 'all' || m.category === activeModuleCategory
+            ).map(({ name, platform, summary, studentView, staffView, Icon, tone }) => (
               <div key={name} className="kw-catalog-card glass-card">
                 <div className="kw-cat-head">
-                  <span className={`kw-icon-box tone-${tone}`}>
-                    <Icon size={17} />
-                  </span>
-                  <h3>{name}</h3>
-                </div>
-                <div className="kw-cat-rows">
-                  <div className="kw-cat-row">
-                    <span className="kw-cat-lbl">Student Experience</span>
-                    <span className="kw-cat-val">{studentView}</span>
+                  <div className="kw-cat-title-group">
+                    <span className={`kw-icon-box tone-${tone}`}>
+                      <Icon size={17} />
+                    </span>
+                    <div>
+                      <h3>{name}</h3>
+                    </div>
                   </div>
-                  <div className="kw-cat-row">
-                    <span className="kw-cat-lbl">Staff / Admin Control</span>
-                    <span className="kw-cat-val">{staffView}</span>
+                  <span className="kw-cat-platform">{platform}</span>
+                </div>
+
+                <p className="kw-cat-summary">{summary}</p>
+
+                <div className="kw-cat-points">
+                  <div className="kw-cat-point">
+                    <span className="kw-point-tag student">Student</span>
+                    <span>{studentView}</span>
+                  </div>
+                  <div className="kw-cat-point">
+                    <span className="kw-point-tag staff">Staff / Admin</span>
+                    <span>{staffView}</span>
                   </div>
                 </div>
               </div>

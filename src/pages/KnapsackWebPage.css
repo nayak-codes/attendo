@@ -506,62 +506,140 @@
 .kw-icon-box.tone-amber { background: var(--warning-bg); color: var(--warning-color); }
 .kw-icon-box.tone-cyan { background: rgba(14, 165, 233, 0.14); color: var(--accent-cyan); }
 
-/* Detailed Modules Matrix */
+/* Detailed Modules Catalog */
+.kw-modules-top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.kw-mod-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  padding: 5px;
+  border-radius: 12px;
+}
+
+.kw-mod-filter {
+  padding: 7px 13px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.kw-mod-filter:hover {
+  color: var(--text-primary);
+  background: var(--bg-glass);
+}
+
+.kw-mod-filter.active {
+  background: var(--accent-blue);
+  color: #ffffff;
+}
+
 .kw-catalog-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 14px;
 }
 
 .kw-catalog-card {
-  padding: 18px 20px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  transition: border-color 0.15s ease;
+  gap: 12px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .kw-catalog-card:hover {
   border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
 }
 
 .kw-cat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kw-cat-title-group {
   display: flex;
   align-items: center;
   gap: 11px;
 }
 
 .kw-cat-head h3 {
-  font-size: 0.96rem;
+  font-size: 0.98rem;
   font-weight: 700;
+  color: var(--text-primary);
 }
 
-.kw-cat-rows {
+.kw-cat-platform {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.kw-cat-summary {
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.kw-cat-points {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding-top: 10px;
+  gap: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.kw-cat-row {
+.kw-cat-point {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.kw-cat-lbl {
-  font-size: 0.68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-
-.kw-cat-val {
-  font-size: 0.8rem;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.81rem;
   color: var(--text-secondary);
-  line-height: 1.42;
+  line-height: 1.45;
+}
+
+.kw-point-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  min-width: 82px;
+  text-align: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.kw-point-tag.student {
+  background: var(--present-bg);
+  color: var(--present-color);
+}
+
+.kw-point-tag.staff {
+  background: var(--accent-blue-glow);
+  color: var(--accent-blue);
 }
 
 /* Daily Workflow */
