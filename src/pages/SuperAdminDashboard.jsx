@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Building2,
   GraduationCap,
@@ -19,8 +19,10 @@ import {
   EyeOff,
   Server,
   Trash2,
+  Smartphone,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { db, doc, setDoc, onSnapshot, serverTimestamp } from '../firebase';
 import './SuperAdminDashboard.css';
 
 const INITIAL_COLLEGE_FORM = {
@@ -52,6 +54,54 @@ const SuperAdminDashboard = () => {
   const [healthModalCollege, setHealthModalCollege] = useState(null);
   const [credModalCollege, setCredModalCollege] = useState(null);
   const [showPassInModal, setShowPassInModal] = useState(false);
+
+  const [showApkModal, setShowApkModal] = useState(false);
+  const [apkForm, setApkForm] = useState({
+    apkUrl: 'https://github.com/nayak-codes/attendo/releases/download/v1/knapsack-erp.apk',
+    version: '1.0.2',
+    notes: '',
+  });
+  const [savingApk, setSavingApk] = useState(false);
+
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'platformConfig', 'mobileApp'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setApkForm({
+            apkUrl: data.apkUrl || '',
+            version: data.version || '1.0.2',
+            notes: data.notes || '',
+          });
+        }
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, []);
+
+  const handleSaveApkConfig = async (e) => {
+    e.preventDefault();
+    setSavingApk(true);
+    try {
+      await setDoc(
+        doc(db, 'platformConfig', 'mobileApp'),
+        {
+          apkUrl: apkForm.apkUrl.trim(),
+          version: apkForm.version.trim() || '1.0.2',
+          notes: apkForm.notes.trim(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      setShowApkModal(false);
+      setToastMsg('Updated Android APK settings on Knapsack Web.');
+      setTimeout(() => setToastMsg(''), 3500);
+    } finally {
+      setSavingApk(false);
+    }
+  };
 
   const filteredColleges = colleges.filter((c) => {
     const q = searchTerm.toLowerCase().trim();
@@ -138,18 +188,28 @@ const SuperAdminDashboard = () => {
             </p>
           </div>
 
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => {
-              setFormError('');
-              setShowAddModal(true);
-            }}
-            id="add-college-btn"
-          >
-            <Plus size={16} />
-            <span>Provision College</span>
-          </button>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowApkModal(true)}
+            >
+              <Smartphone size={16} />
+              <span>App APK Link</span>
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                setFormError('');
+                setShowAddModal(true);
+              }}
+              id="add-college-btn"
+            >
+              <Plus size={16} />
+              <span>Provision College</span>
+            </button>
+          </div>
         </header>
 
         {toastMsg && (
@@ -746,6 +806,64 @@ const SuperAdminDashboard = () => {
                   Close
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+        {/* App APK Settings Modal */}
+        {showApkModal && (
+          <div className="sa-modal-overlay" onClick={() => !savingApk && setShowApkModal(false)}>
+            <div className="sa-modal sa-modal-sm" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+              <div className="sa-modal-header">
+                <div className="sa-modal-title-wrap">
+                  <span className="sa-modal-icon sa-icon-blue">
+                    <Smartphone size={18} />
+                  </span>
+                  <div>
+                    <h2>Android APK Distribution</h2>
+                    <p>Configure download link shown on Knapsack Web</p>
+                  </div>
+                </div>
+                <button type="button" className="sa-modal-close" onClick={() => setShowApkModal(false)}>
+                  <X size={17} />
+                </button>
+              </div>
+              <form onSubmit={handleSaveApkConfig} className="sa-form">
+                <div className="sa-field">
+                  <label>Direct APK URL (EAS Preview / Drive / Hosted APK)</label>
+                  <input
+                    type="url"
+                    placeholder="https://expo.dev/artifacts/eas/...apk"
+                    value={apkForm.apkUrl}
+                    onChange={(e) => setApkForm((p) => ({ ...p, apkUrl: e.target.value }))}
+                  />
+                </div>
+                <div className="sa-field">
+                  <label>App Version</label>
+                  <input
+                    type="text"
+                    placeholder="1.0.2"
+                    value={apkForm.version}
+                    onChange={(e) => setApkForm((p) => ({ ...p, version: e.target.value }))}
+                  />
+                </div>
+                <div className="sa-field">
+                  <label>Release Notes</label>
+                  <input
+                    type="text"
+                    placeholder="What is included in this build..."
+                    value={apkForm.notes}
+                    onChange={(e) => setApkForm((p) => ({ ...p, notes: e.target.value }))}
+                  />
+                </div>
+                <div className="sa-modal-footer">
+                  <button type="button" className="btn-secondary" onClick={() => setShowApkModal(false)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary" disabled={savingApk}>
+                    {savingApk ? 'Saving...' : 'Save APK Link'}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}

@@ -7,6 +7,10 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
+  Smartphone,
+  ArrowRight,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import './LoginPage.css';
@@ -24,7 +28,7 @@ const ROLE_ID_META = {
 };
 
 const LoginPage = () => {
-  const { colleges, login } = useAuth();
+  const { colleges, login, theme, toggleTheme } = useAuth();
   const [selectedCollegeCode, setSelectedCollegeCode] = useState('');
   const [role, setRole] = useState('admin'); // 'admin' | 'coordinator'
   const [collegeId, setCollegeId] = useState('');
@@ -77,6 +81,26 @@ const LoginPage = () => {
   return (
     <div className="login-page">
       <div className="bg-mesh" />
+
+      <div className="login-topbar">
+        <button
+          type="button"
+          className="knapsack-web-top-btn"
+          onClick={() => navigate('/knapsack')}
+        >
+          <Smartphone size={15} />
+          <span>Knapsack Web &amp; APK</span>
+          <ArrowRight size={13} />
+        </button>
+        <button
+          type="button"
+          className="login-theme-btn"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        >
+          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+        </button>
+      </div>
 
       <div className="login-wrapper">
         <div className="login-brand">
@@ -231,6 +255,21 @@ const LoginPage = () => {
             </button>
           </form>
         </div>
+
+        <button
+          type="button"
+          className="knapsack-web-card glass-card"
+          onClick={() => navigate('/knapsack')}
+        >
+          <span className="kwc-badge">
+            <Smartphone size={16} />
+          </span>
+          <span className="kwc-text">
+            <strong>Knapsack Web &amp; Android APK</strong>
+            <span>Explore campus ERP features &amp; download the Android app</span>
+          </span>
+          <ArrowRight size={16} className="kwc-arrow" />
+        </button>
 
         <p className="login-footer">
           Knapsack Institutional Cloud • College Head, Dept. HOD &amp; Faculty Web Portal

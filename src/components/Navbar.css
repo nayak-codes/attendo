@@ -123,6 +123,34 @@
   flex-shrink: 0;
 }
 
+.nav-knapsack-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-glass);
+  color: var(--accent-blue);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.nav-knapsack-btn:hover {
+  background: var(--accent-blue-glow);
+  border-color: var(--accent-blue);
+}
+
+@media (max-width: 720px) {
+  .nav-knapsack-btn span {
+    display: none;
+  }
+}
+
 .nav-icon-btn {
   width: 36px;
   height: 36px;

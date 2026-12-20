@@ -9,6 +9,7 @@ import {
   Sun,
   Moon,
   LogOut,
+  Smartphone,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import './Navbar.css';
@@ -26,7 +27,15 @@ const Navbar = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  if (!user) return null;
+  if (
+    !user ||
+    location.pathname === '/knapsack' ||
+    location.pathname === '/apk' ||
+    location.pathname === '/download' ||
+    location.pathname === '/about'
+  ) {
+    return null;
+  }
 
   const roleMeta = ROLE_META[user.role] || { label: 'Portal', workspace: 'Portal', home: '/', Icon: LayoutDashboard };
   const WorkspaceIcon = roleMeta.Icon;
@@ -89,6 +98,16 @@ const Navbar = () => {
         )}
 
         <div className="navbar-right">
+          <button
+            type="button"
+            className="nav-knapsack-btn"
+            onClick={() => navigate('/knapsack')}
+            title="Knapsack Web & Android APK"
+          >
+            <Smartphone size={14} />
+            <span>Knapsack Web</span>
+          </button>
+
           <button
             type="button"
             className="nav-icon-btn"

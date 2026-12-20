@@ -11,6 +11,7 @@ import SuperAdminDashboard from './pages/SuperAdminDashboard';
 import SuperAdminLogin from './pages/SuperAdminLogin';
 import CollegeAdminDashboard from './pages/CollegeAdminDashboard';
 import CoordinatorDashboard from './pages/CoordinatorDashboard';
+import KnapsackWebPage from './pages/KnapsackWebPage';
 
 class AppErrorBoundary extends React.Component {
   constructor(props) {
@@ -135,6 +136,10 @@ const AppRoutes = () => {
       <Navbar />
       <Routes>
         <Route path="/" element={getHomeRedirect()} />
+        <Route path="/knapsack" element={<KnapsackWebPage />} />
+        <Route path="/apk" element={<KnapsackWebPage />} />
+        <Route path="/download" element={<Navigate to="/knapsack" replace />} />
+        <Route path="/about" element={<Navigate to="/knapsack" replace />} />
         <Route
           path="/superadmin"
           element={
